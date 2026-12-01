@@ -1,5 +1,7 @@
 #include "EnemyAIController.h"
 #include "EnemyCharacter.h"
+#include "SurvivorCharacter.h"
+#include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/DamageType.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -62,8 +64,32 @@ void AEnemyAIController::Think()
 
 AActor* AEnemyAIController::FindTarget() const
 {
-	
-	return UGameplayStatics::GetPlayerPawn(this, 0);
+	// Hunt the nearest living survivor (works whether a bot or a human controls it).
+	const APawn* MyPawn = GetPawn();
+	if (!MyPawn)
+	{
+		return nullptr;
+	}
+
+	ASurvivorCharacter* Nearest = nullptr;
+	float NearestDistanceSq = TNumericLimits<float>::Max();
+
+	for (TActorIterator<ASurvivorCharacter> It(GetWorld()); It; ++It)
+	{
+		ASurvivorCharacter* Survivor = *It;
+		if (!Survivor || Survivor->IsDead())
+		{
+			continue;
+		}
+
+		const float DistanceSq = FVector::DistSquared(MyPawn->GetActorLocation(), Survivor->GetActorLocation());
+		if (DistanceSq < NearestDistanceSq)
+		{
+			NearestDistanceSq = DistanceSq;
+			Nearest = Survivor;
+		}
+	}
+	return Nearest;
 }
 
 void AEnemyAIController::TryAttack(AActor* Target)
