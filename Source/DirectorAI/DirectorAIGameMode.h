@@ -21,6 +21,3 @@ public:
 	/** Constructor */
 	ADirectorAIGameMode();
 };
-
-
-

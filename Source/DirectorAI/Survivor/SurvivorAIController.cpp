@@ -1,0 +1,411 @@
+#include "SurvivorAIController.h"
+#include "SurvivorCharacter.h"
+#include "EnemyCharacter.h"
+#include "EngineUtils.h"
+#include "NavigationSystem.h"
+#include "AI/NavigationSystemBase.h"
+#include "Navigation/PathFollowingComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+
+namespace
+{
+	constexpr int32 BotStateMessageKey = 1002;
+	constexpr int32 BotSkillMessageKey = 1003;
+}
+
+ASurvivorAIController::ASurvivorAIController()
+{
+	PrimaryActorTick.bCanEverTick = false;   // thinks on a timer instead
+}
+
+void ASurvivorAIController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+
+	// Take the skill level stored on the survivor placed in the level.
+	if (const ASurvivorCharacter* Survivor = Cast<ASurvivorCharacter>(InPawn))
+	{
+		Skill = Survivor->GetBotSkill();
+	}
+
+	SetRandomSeed(RandomSeed);
+	State = EBotState::Explore;
+
+	GetWorldTimerManager().SetTimer(ThinkTimer, this, &ASurvivorAIController::Think, ThinkInterval, true);
+	ShowSkillSummary();
+	ShowState();
+}
+
+void ASurvivorAIController::OnUnPossess()
+{
+	GetWorldTimerManager().ClearTimer(ThinkTimer);
+	Super::OnUnPossess();
+}
+
+void ASurvivorAIController::SetSkill(float NewSkill)
+{
+	Skill = FMath::Clamp(NewSkill, 0.f, 1.f);
+	ShowSkillSummary();
+}
+
+void ASurvivorAIController::SetRandomSeed(int32 Seed)
+{
+	RandomSeed = Seed;
+	if (Seed == 0)
+	{
+		Random.GenerateNewSeed();   // different every run
+	}
+	else
+	{
+		Random.Initialize(Seed);    // repeatable
+	}
+}
+
+void ASurvivorAIController::Think()
+{
+	ASurvivorCharacter* Me = Cast<ASurvivorCharacter>(GetPawn());
+	if (!Me)
+	{
+		return;
+	}
+
+	if (Me->IsDead())
+	{
+		CurrentTarget = nullptr;
+		StopMovement();
+		SetBotState(EBotState::Explore);
+		return;
+	}
+
+	const float Now = GetWorld()->GetTimeSeconds();
+
+	// --- Busy healing: finish it before doing anything else ---
+	if (State == EBotState::Heal)
+	{
+		if (Now - HealStartTime >= HealDuration)
+		{
+			Me->UseMedkit();
+			SetBotState(EBotState::Explore);
+		}
+		else
+		{
+			return;   // can't move or shoot while healing
+		}
+	}
+
+	// --- Perception: what can we see? ---
+	AEnemyCharacter* Nearest = nullptr;
+	float NearestDistance = TNumericLimits<float>::Max();
+	AEnemyCharacter* Target = ChooseTarget(Nearest, NearestDistance);
+
+	// Reaction time starts whenever the target changes.
+	if (Target != CurrentTarget.Get())
+	{
+		CurrentTarget = Target;
+		TargetAcquiredTime = Now;
+	}
+
+	// --- Decide state, in priority order: Heal > Retreat > Engage > Explore ---
+	const bool bShouldHeal = Me->GetMedkits() > 0 && Me->GetHealthFraction() < HealThreshold.Evaluate(Skill);
+	const float Retreat = RetreatDistance.Evaluate(Skill);
+	const bool bEnemyTooClose = Nearest && Retreat > 0.f && NearestDistance < Retreat;
+	const bool bOutOfAmmo = Me->GetAmmo() <= 0;
+
+	if (bShouldHeal)
+	{
+		StopMovement();
+		HealStartTime = Now;
+		SetBotState(EBotState::Heal);
+		return;
+	}
+	else if (Nearest && (bEnemyTooClose || bOutOfAmmo))
+	{
+		SetBotState(EBotState::Retreat);
+	}
+	else if (Target)
+	{
+		SetBotState(EBotState::Engage);
+	}
+	else
+	{
+		SetBotState(EBotState::Explore);
+	}
+
+	// Face the target while fighting; otherwise face where we walk.
+	const bool bFighting = (State == EBotState::Engage || State == EBotState::Retreat);
+	FaceTarget(bFighting ? Target : nullptr);
+
+	// --- Act ---
+	switch (State)
+	{
+	case EBotState::Retreat:
+		// Keep heading to the same retreat point for a short while instead of re-planning every think.
+		if (GetMoveStatus() == EPathFollowingStatus::Idle || Now - LastRetreatOrderTime >= RetreatReplanInterval)
+		{
+			MoveAwayFrom(Nearest->GetActorLocation());
+			LastRetreatOrderTime = Now;
+		}
+		ShootAt(Target);   // keeps shooting while backing away
+		break;
+
+	case EBotState::Engage:
+		StopMovement();
+		ShootAt(Target);
+		break;
+
+	case EBotState::Explore:
+		Wander();
+		break;
+
+	default:
+		break;
+	}
+}
+
+AEnemyCharacter* ASurvivorAIController::ChooseTarget(AEnemyCharacter*& OutNearest, float& OutNearestDistance) const
+{
+	OutNearest = nullptr;
+	OutNearestDistance = TNumericLimits<float>::Max();
+
+	const APawn* Me = GetPawn();
+	if (!Me)
+	{
+		return nullptr;
+	}
+
+	const float Sight = SightRange.Evaluate(Skill);
+	const float SpecialBonus = SpecialPriority.Evaluate(Skill);
+
+	AEnemyCharacter* Best = nullptr;
+	float BestScore = TNumericLimits<float>::Max();
+
+	for (TActorIterator<AEnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		AEnemyCharacter* Enemy = *It;
+		if (!Enemy || Enemy->IsDead())
+		{
+			continue;
+		}
+
+		const float Distance = FVector::Dist2D(Me->GetActorLocation(), Enemy->GetActorLocation());
+		if (Distance > Sight || !HasLineOfSight(Enemy))
+		{
+			continue;   // can't see it
+		}
+
+		if (Distance < OutNearestDistance)
+		{
+			OutNearestDistance = Distance;
+			OutNearest = Enemy;
+		}
+
+		// Lower score = better target. Experts discount Special enemies so they get shot first.
+		float Score = Distance;
+		if (Enemy->GetEnemyType() == EEnemyType::Special)
+		{
+			Score -= SpecialBonus;
+		}
+
+		if (Score < BestScore)
+		{
+			BestScore = Score;
+			Best = Enemy;
+		}
+	}
+	return Best;
+}
+
+bool ASurvivorAIController::HasLineOfSight(const AActor* Target) const
+{
+	const APawn* Me = GetPawn();
+	if (!Me || !Target)
+	{
+		return false;
+	}
+
+	// Only walls and cover (WorldStatic) block sight.
+	FCollisionObjectQueryParams Blockers;
+	Blockers.AddObjectTypesToQuery(ECC_WorldStatic);
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(BotSight), false, Me);
+	Params.AddIgnoredActor(Target);
+
+	FHitResult Hit;
+	return !GetWorld()->LineTraceSingleByObjectType(Hit, Me->GetActorLocation(), Target->GetActorLocation(), Blockers, Params);
+}
+
+void ASurvivorAIController::ShootAt(AEnemyCharacter* Target)
+{
+	ASurvivorCharacter* Me = Cast<ASurvivorCharacter>(GetPawn());
+	if (!Me || !Target || !Me->CanFire())
+	{
+		return;
+	}
+
+	// Still reacting to this target?
+	if (GetWorld()->GetTimeSeconds() - TargetAcquiredTime < ReactionTime.Evaluate(Skill))
+	{
+		return;
+	}
+
+	FVector ToTarget = Target->GetActorLocation() - Me->GetActorLocation();
+	ToTarget.Z = 0.f;
+
+	// Rotate the perfect aim direction by a normally distributed error angle.
+	const float ErrorDegrees = SampleGaussian(AimErrorDegrees.Evaluate(Skill));
+	const FVector AimDirection = ToTarget.GetSafeNormal().RotateAngleAxis(ErrorDegrees, FVector::UpVector);
+
+	Me->FireWeapon(AimDirection);
+}
+
+void ASurvivorAIController::FaceTarget(const AActor* Target)
+{
+	ACharacter* Me = Cast<ACharacter>(GetPawn());
+	if (!Me)
+	{
+		return;
+	}
+
+	UCharacterMovementComponent* Movement = Me->GetCharacterMovement();
+	if (Target)
+	{
+		// Point the controller at the target; the movement component then turns the body
+		// smoothly towards it every frame (at its RotationRate), even while walking backwards.
+		FVector ToTarget = Target->GetActorLocation() - Me->GetActorLocation();
+		ToTarget.Z = 0.f;
+		if (!ToTarget.IsNearlyZero())
+		{
+			SetControlRotation(ToTarget.Rotation());
+		}
+		Movement->bOrientRotationToMovement = false;
+		Movement->bUseControllerDesiredRotation = true;
+	}
+	else
+	{
+		// No target: face the direction we are walking.
+		Movement->bUseControllerDesiredRotation = false;
+		Movement->bOrientRotationToMovement = true;
+	}
+}
+
+void ASurvivorAIController::MoveAwayFrom(const FVector& ThreatLocation)
+{
+	const APawn* Me = GetPawn();
+	UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!Me || !NavSystem)
+	{
+		return;
+	}
+
+	FVector Away = Me->GetActorLocation() - ThreatLocation;
+	Away.Z = 0.f;
+	Away = Away.GetSafeNormal();
+	if (Away.IsNearlyZero())
+	{
+		Away = Me->GetActorForwardVector();
+	}
+
+	// Try directly away first; if a wall or cover is in the way, try angles either side.
+	static const float AnglesToTry[] = { 0.f, 45.f, -45.f, 90.f, -90.f, 135.f, -135.f };
+	for (const float Angle : AnglesToTry)
+	{
+		const FVector Candidate = Me->GetActorLocation() + Away.RotateAngleAxis(Angle, FVector::UpVector) * RetreatStepDistance;
+
+		FNavLocation PointOnNavmesh;
+		if (NavSystem->ProjectPointToNavigation(Candidate, PointOnNavmesh, FVector(50.f, 50.f, 200.f)))
+		{
+			MoveToLocation(PointOnNavmesh.Location, 20.f);
+			return;
+		}
+	}
+}
+
+void ASurvivorAIController::Wander()
+{
+	if (GetMoveStatus() != EPathFollowingStatus::Idle)
+	{
+		return;   // still walking to the last wander point
+	}
+
+	const APawn* Me = GetPawn();
+	UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!Me || !NavSystem)
+	{
+		return;
+	}
+
+	// Random nearby point (using our seeded stream), snapped onto the navmesh.
+	const FVector Candidate = Me->GetActorLocation() + FVector(
+		Random.FRandRange(-WanderRadius, WanderRadius),
+		Random.FRandRange(-WanderRadius, WanderRadius),
+		0.f);
+
+	FNavLocation PointOnNavmesh;
+	if (NavSystem->ProjectPointToNavigation(Candidate, PointOnNavmesh, FVector(200.f, 200.f, 200.f)))
+	{
+		MoveToLocation(PointOnNavmesh.Location, 50.f);
+	}
+	// If the point was off the navmesh (outside the arena), we simply try again next think.
+}
+
+void ASurvivorAIController::SetBotState(EBotState NewState)
+{
+	if (State != NewState)
+	{
+		State = NewState;
+
+		// Entering Retreat: allow an immediate retreat move.
+		if (NewState == EBotState::Retreat)
+		{
+			LastRetreatOrderTime = -1000.f;
+		}
+
+		ShowState();
+	}
+}
+
+float ASurvivorAIController::SampleGaussian(float StdDev)
+{
+	if (StdDev <= 0.f)
+	{
+		return 0.f;
+	}
+
+	// Box-Muller transform: two uniform numbers in (0,1] -> one standard normal number.
+	const float U1 = FMath::Max(Random.FRand(), KINDA_SMALL_NUMBER);
+	const float U2 = Random.FRand();
+	const float StandardNormal = FMath::Sqrt(-2.f * FMath::Loge(U1)) * FMath::Cos(2.f * PI * U2);
+	return StandardNormal * StdDev;
+}
+
+void ASurvivorAIController::ShowSkillSummary() const
+{
+	if (!bShowStateOnScreen || !GEngine)
+	{
+		return;
+	}
+
+	GEngine->AddOnScreenDebugMessage(BotSkillMessageKey, 600.f, FColor::White,
+		FString::Printf(TEXT("Bot skill %.2f -> aim error %.1f deg, reaction %.2fs, sight %.0fcm, retreat %.0fcm, heal below %.0f%%, special priority %.0fcm"),
+			Skill,
+			AimErrorDegrees.Evaluate(Skill),
+			ReactionTime.Evaluate(Skill),
+			SightRange.Evaluate(Skill),
+			RetreatDistance.Evaluate(Skill),
+			HealThreshold.Evaluate(Skill) * 100.f,
+			SpecialPriority.Evaluate(Skill)));
+}
+
+void ASurvivorAIController::ShowState() const
+{
+	if (!bShowStateOnScreen || !GEngine)
+	{
+		return;
+	}
+
+	GEngine->AddOnScreenDebugMessage(BotStateMessageKey, 600.f, FColor::Green,
+		FString::Printf(TEXT("Bot state: %s"), *UEnum::GetDisplayValueAsText(State).ToString()));
+}

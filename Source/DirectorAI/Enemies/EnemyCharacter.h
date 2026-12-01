@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "EnemyCharacter.generated.h"
 
+
 class UStaticMeshComponent;
 class UMaterialInterface;
 class AEnemyCharacter;

@@ -25,8 +25,7 @@ AEnemyCharacter::AEnemyCharacter()
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	Movement->bOrientRotationToMovement = true;
 	Movement->RotationRate = FRotator(0.f, 540.f, 0.f);
-	Movement->bUseRVOAvoidance = true;
-	Movement->AvoidanceConsiderationRadius = 200.f;
+	Movement->bUseRVOAvoidance = false;
 
 	// Visible body: Unreal's basic cylinder scaled to fit the capsule. Collision is handled by the capsule.
 	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));

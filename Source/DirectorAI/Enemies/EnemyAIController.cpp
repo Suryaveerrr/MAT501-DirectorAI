@@ -5,11 +5,13 @@
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/DamageType.h"
 #include "Navigation/PathFollowingComponent.h"
+#include "Navigation/CrowdFollowingComponent.h"
 #include "TimerManager.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 
-AEnemyAIController::AEnemyAIController()
+AEnemyAIController::AEnemyAIController(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
 {
 	PrimaryActorTick.bCanEverTick = false;
 }
@@ -17,6 +19,13 @@ AEnemyAIController::AEnemyAIController()
 void AEnemyAIController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+
+	// Crowd settings: keep enemies apart from each other while they path.
+	if (UCrowdFollowingComponent* Crowd = Cast<UCrowdFollowingComponent>(GetPathFollowingComponent()))
+	{
+		Crowd->SetCrowdSeparation(true);
+		Crowd->SetCrowdSeparationWeight(CrowdSeparationWeight);
+	}
 
 	// Start thinking on a repeating timer. The first think is randomly offset so that a horde
 	// spawned at the same moment doesn't all think on the same frame (spreads the CPU cost).
@@ -50,13 +59,13 @@ void AEnemyAIController::Think()
 
 	if (Distance <= Stats.AttackRange)
 	{
-		
+		// Close enough: stop and attack.
 		StopMovement();
 		TryAttack(Target);
 	}
 	else if (GetMoveStatus() == EPathFollowingStatus::Idle)
 	{
-		
+		// Not moving yet: path to the target across the navmesh.
 		// MoveToActor keeps following the target as it moves.
 		MoveToActor(Target, Stats.AttackRange * 0.5f);
 	}
@@ -104,7 +113,7 @@ void AEnemyAIController::TryAttack(AActor* Target)
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (Now - LastAttackTime < Stats.AttackCooldown)
 	{
-		return;   
+		return;   // still cooling down
 	}
 	LastAttackTime = Now;
 

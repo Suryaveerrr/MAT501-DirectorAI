@@ -62,6 +62,7 @@ public:
 	float GetWeaponRange() const { return WeaponRange; }
 	bool IsDead() const { return bIsDead; }
 	const FSurvivorStats& GetStats() const { return Stats; }
+	float GetBotSkill() const { return BotSkill; }
 
 	/* Announcements the Director listens to. */
 	FOnSurvivorDamaged OnDamaged;
@@ -70,6 +71,11 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	//Bot
+	/* Skill level for the bot controlling this survivor (0 = novice, 1 = expert). */
+	UPROPERTY(EditAnywhere, Category = "Survivor|Bot", meta = (ClampMin = "0", ClampMax = "1"))
+	float BotSkill = 0.5f;
 
 	//Health 
 	UPROPERTY(EditAnywhere, Category = "Survivor|Health", meta = (ClampMin = "1"))

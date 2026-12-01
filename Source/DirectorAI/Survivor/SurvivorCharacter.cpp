@@ -1,5 +1,6 @@
 #include "SurvivorCharacter.h"
 #include "EnemyCharacter.h"
+#include "SurvivorAIController.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -14,6 +15,7 @@
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 
+
 namespace
 {
 	// Fixed key so the status line updates in place instead of stacking up.
@@ -23,6 +25,10 @@ namespace
 ASurvivorCharacter::ASurvivorCharacter()
 {
 	PrimaryActorTick.bCanEverTick = false;   // no per-frame logic needed
+
+	// When no human possesses this survivor, the bot brain takes control automatically.
+	AIControllerClass = ASurvivorAIController::StaticClass();
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
 
@@ -108,7 +114,7 @@ bool ASurvivorCharacter::FireWeapon(const FVector& AimDirection)
 	LastFireTime = GetWorld()->GetTimeSeconds();
 	--Ammo;
 	++Stats.ShotsFired;
-	SetActorRotation(Direction.Rotation());   // face where we shoot
+	
 
 	// Hitscan
 	const FVector Start = GetActorLocation() + Direction * (GetCapsuleComponent()->GetScaledCapsuleRadius() + 10.f);
