@@ -97,6 +97,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Survivor|Health", meta = (ClampMin = "0.1", Units = "s"))
 	float RespawnDelay = 3.f;
 
+	/* On respawn, choose the reachable spot (start point or 8 points around it at this distance) furthest from enemies. */
+	UPROPERTY(EditAnywhere, Category = "Survivor|Health", meta = (ClampMin = "0", Units = "cm"))
+	float RespawnSearchRadius = 1500.f;
+
 	//Weapon
 	UPROPERTY(EditAnywhere, Category = "Survivor|Weapon", meta = (ClampMin = "1"))
 	int32 MaxAmmo = 150;
@@ -147,8 +151,10 @@ protected:
 private:
 	void Die();
 	void Respawn();
+	FVector FindSafeRespawnLocation() const;
 	void ApplyColours();
 	void ShowStatus() const;
+
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> ShapeMaterial;

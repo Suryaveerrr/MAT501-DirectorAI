@@ -1,6 +1,9 @@
 #include "SurvivorCharacter.h"
 #include "EnemyCharacter.h"
 #include "SurvivorAIController.h"
+#include "EngineUtils.h"
+#include "NavigationSystem.h"
+#include "AI/NavigationSystemBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -148,8 +151,16 @@ bool ASurvivorCharacter::FireWeapon(const FVector& AimDirection)
 
 	if (bDrawShots)
 	{
+		
+		const FVector Muzzle = Gun ? Gun->GetComponentLocation() + Direction * 30.f : Start;
 		const FVector LineEnd = bHitSomething ? Hit.ImpactPoint : End;
-		DrawDebugLine(GetWorld(), Start, LineEnd, bHitEnemy ? FColor::Yellow : FColor::White, false, 0.08f, 0, 2.f);
+		const FColor ShotColour = bHitEnemy ? FColor::Yellow : FColor::White;
+
+		DrawDebugLine(GetWorld(), Muzzle, LineEnd, ShotColour, false, 0.12f, SDPG_Foreground, 6.f);
+		if (bHitSomething)
+		{
+			DrawDebugPoint(GetWorld(), LineEnd, 14.f, ShotColour, false, 0.12f, SDPG_Foreground);   // impact marker
+		}
 	}
 
 	ShowStatus();
@@ -232,7 +243,7 @@ void ASurvivorCharacter::Die()
 
 void ASurvivorCharacter::Respawn()
 {
-	SetActorTransform(SpawnTransform, false, nullptr, ETeleportType::TeleportPhysics);
+	SetActorLocationAndRotation(FindSafeRespawnLocation(), SpawnTransform.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
 
 	Health = MaxHealth;
 	Ammo = FMath::Min(StartingAmmo, MaxAmmo);
@@ -256,4 +267,62 @@ void ASurvivorCharacter::ShowStatus() const
 	GEngine->AddOnScreenDebugMessage(SurvivorStatusMessageKey, 30.f, FColor::Cyan,
 		FString::Printf(TEXT("Survivor  HP %.0f/%.0f   Ammo %d/%d   Medkits %d   Kills %d   Deaths %d"),
 			Health, MaxHealth, Ammo, MaxAmmo, Medkits, Stats.Kills, Stats.Deaths));
+}
+
+FVector ASurvivorCharacter::FindSafeRespawnLocation() const
+{
+	const FVector Start = SpawnTransform.GetLocation();
+
+	UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!NavSystem || RespawnSearchRadius <= 0.f)
+	{
+		return Start;
+	}
+
+	TArray<FVector> EnemyLocations;
+	for (TActorIterator<AEnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		if (*It && !It->IsDead())
+		{
+			EnemyLocations.Add(It->GetActorLocation());
+		}
+	}
+	if (EnemyLocations.Num() == 0)
+	{
+		return Start;
+	}
+
+	// Candidates: the start point (Index 0) plus 8 points on a ring around it.
+	FVector Best = Start;
+	float BestClearance = -1.f;
+
+	for (int32 Index = 0; Index <= 8; ++Index)
+	{
+		FVector Candidate = Start;
+		if (Index > 0)
+		{
+			Candidate += FVector::ForwardVector.RotateAngleAxis(45.f * (Index - 1), FVector::UpVector) * RespawnSearchRadius;
+		}
+
+		FNavLocation PointOnNavmesh;
+		if (!NavSystem->ProjectPointToNavigation(Candidate, PointOnNavmesh, FVector(100.f, 100.f, 300.f)))
+		{
+			continue;
+		}
+
+		float Clearance = TNumericLimits<float>::Max();
+		for (const FVector& Enemy : EnemyLocations)
+		{
+			Clearance = FMath::Min(Clearance, FVector::Dist2D(PointOnNavmesh.Location, Enemy));
+		}
+
+		if (Clearance > BestClearance)
+		{
+			BestClearance = Clearance;
+			Best = PointOnNavmesh.Location;
+		}
+	}
+
+	Best.Z = Start.Z;   // keep the capsule at standing height (the navmesh point is on the floor)
+	return Best;
 }

@@ -138,14 +138,14 @@ void ASurvivorAIController::Think()
 	const bool bFighting = (State == EBotState::Engage || State == EBotState::Retreat);
 	FaceTarget(bFighting ? Target : nullptr);
 
-	// --- Act ---
+	//Act 
 	switch (State)
 	{
 	case EBotState::Retreat:
 		// Keep heading to the same retreat point for a short while instead of re-planning every think.
 		if (GetMoveStatus() == EPathFollowingStatus::Idle || Now - LastRetreatOrderTime >= RetreatReplanInterval)
 		{
-			MoveAwayFrom(Nearest->GetActorLocation());
+			MoveToSafety();
 			LastRetreatOrderTime = Now;
 		}
 		ShootAt(Target);   // keeps shooting while backing away
@@ -291,7 +291,7 @@ void ASurvivorAIController::FaceTarget(const AActor* Target)
 	}
 }
 
-void ASurvivorAIController::MoveAwayFrom(const FVector& ThreatLocation)
+void ASurvivorAIController::MoveToSafety()
 {
 	const APawn* Me = GetPawn();
 	UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
@@ -300,26 +300,81 @@ void ASurvivorAIController::MoveAwayFrom(const FVector& ThreatLocation)
 		return;
 	}
 
-	FVector Away = Me->GetActorLocation() - ThreatLocation;
-	Away.Z = 0.f;
-	Away = Away.GetSafeNormal();
-	if (Away.IsNearlyZero())
+	const FVector MyLocation = Me->GetActorLocation();
+
+	// 1. Gather nearby threats and build a "threat direction": the sum of directions to each enemy,
+	//    weighted by 1/distance so that closer enemies matter more.
+	TArray<FVector> ThreatLocations;
+	FVector ThreatDirection = FVector::ZeroVector;
+
+	for (TActorIterator<AEnemyCharacter> It(GetWorld()); It; ++It)
 	{
-		Away = Me->GetActorForwardVector();
+		const AEnemyCharacter* Enemy = *It;
+		if (!Enemy || Enemy->IsDead())
+		{
+			continue;
+		}
+
+		const FVector ToEnemy = Enemy->GetActorLocation() - MyLocation;
+		const float Distance = ToEnemy.Size2D();
+		if (Distance > ThreatRadius)
+		{
+			continue;
+		}
+
+		ThreatLocations.Add(Enemy->GetActorLocation());
+		ThreatDirection += ToEnemy.GetSafeNormal2D() / FMath::Max(Distance, 100.f);
 	}
 
-	// Try directly away first; if a wall or cover is in the way, try angles either side.
-	static const float AnglesToTry[] = { 0.f, 45.f, -45.f, 90.f, -90.f, 135.f, -135.f };
-	for (const float Angle : AnglesToTry)
+	if (ThreatLocations.Num() == 0)
 	{
-		const FVector Candidate = Me->GetActorLocation() + Away.RotateAngleAxis(Angle, FVector::UpVector) * RetreatStepDistance;
+		return;
+	}
+
+	// Preferred escape direction: straight away from the combined threat.
+	FVector PreferredDirection = -ThreatDirection.GetSafeNormal2D();
+	if (PreferredDirection.IsNearlyZero())
+	{
+		PreferredDirection = -Me->GetActorForwardVector();
+	}
+
+	// 2. Try 8 directions around us. Score each reachable point by its clearance (distance to the
+	//    closest enemy), plus a small bonus for pointing away from the threat. Pick the best.
+	FVector BestPoint = MyLocation;
+	float BestScore = -TNumericLimits<float>::Max();
+	bool bFoundPoint = false;
+
+	for (int32 Index = 0; Index < 8; ++Index)
+	{
+		const FVector Direction = PreferredDirection.RotateAngleAxis(45.f * Index, FVector::UpVector);
+		const FVector Candidate = MyLocation + Direction * RetreatStepDistance;
 
 		FNavLocation PointOnNavmesh;
-		if (NavSystem->ProjectPointToNavigation(Candidate, PointOnNavmesh, FVector(50.f, 50.f, 200.f)))
+		if (!NavSystem->ProjectPointToNavigation(Candidate, PointOnNavmesh, FVector(50.f, 50.f, 200.f)))
 		{
-			MoveToLocation(PointOnNavmesh.Location, 20.f);
-			return;
+			continue;   // inside a wall/cover or outside the arena
 		}
+
+		float Clearance = TNumericLimits<float>::Max();
+		for (const FVector& Threat : ThreatLocations)
+		{
+			Clearance = FMath::Min(Clearance, FVector::Dist2D(PointOnNavmesh.Location, Threat));
+		}
+
+		const float Alignment = FVector::DotProduct(Direction, PreferredDirection);   // 1 = straight away, -1 = towards
+		const float Score = Clearance + Alignment * 200.f;
+
+		if (Score > BestScore)
+		{
+			BestScore = Score;
+			BestPoint = PointOnNavmesh.Location;
+			bFoundPoint = true;
+		}
+	}
+
+	if (bFoundPoint)
+	{
+		MoveToLocation(BestPoint, 20.f);
 	}
 }
 

@@ -43,11 +43,11 @@ class DIRECTORAI_API ASurvivorAIController : public AAIController
 public:
 	ASurvivorAIController();
 
-	/** Sets the skill (0 = novice, 1 = expert). Used by the experiment harness later. */
+	/* Sets the skill (0 = novice, 1 = expert). Used by the experiment harness later. */
 	void SetSkill(float NewSkill);
 	float GetSkill() const { return Skill; }
 
-	/** Seeds the bot's random numbers (aim error, wandering) so a trial can be repeated. 0 = random each run. */
+	/* Seeds the bot's random numbers (aim error, wandering) so a trial can be repeated. 0 = random each run. */
 	void SetRandomSeed(int32 Seed);
 
 	EBotState GetBotState() const { return State; }
@@ -56,55 +56,59 @@ protected:
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
 
-	/** 0 = novice, 1 = expert. Read from the Survivor when the bot takes control. Can be changed live while playing. */
+	/* 0 = novice, 1 = expert. Read from the Survivor when the bot takes control. Can be changed live while playing. */
 	UPROPERTY(EditAnywhere, Category = "Bot|Skill", meta = (ClampMin = "0", ClampMax = "1"))
 	float Skill = 0.5f;
 
-	/** Standard deviation of the random aim error per shot (degrees). */
+	/* Standard deviation of the random aim error per shot (degrees). */
 	UPROPERTY(EditAnywhere, Category = "Bot|Skill")
 	FSkillRange AimErrorDegrees = FSkillRange(12.f, 2.f);
 
-	/** Delay between first seeing a new target and being able to shoot it (seconds). */
+	/* Delay between first seeing a new target and being able to shoot it (seconds). */
 	UPROPERTY(EditAnywhere, Category = "Bot|Skill")
 	FSkillRange ReactionTime = FSkillRange(0.6f, 0.15f);
 
-	/** How far away enemies can be noticed (cm). */
+	/*  How far away enemies can be noticed (cm). */
 	UPROPERTY(EditAnywhere, Category = "Bot|Skill")
 	FSkillRange SightRange = FSkillRange(1500.f, 2500.f);
 
-	/** Back away when an enemy is closer than this (cm). 0 = never back away. */
+	/* Back away when an enemy is closer than this (cm). Novices only react when an enemy is almost touching them. */
 	UPROPERTY(EditAnywhere, Category = "Bot|Skill")
-	FSkillRange RetreatDistance = FSkillRange(0.f, 600.f);
+	FSkillRange RetreatDistance = FSkillRange(200.f, 700.f);
 
-	/** Use a medkit when health falls below this fraction (0-1). */
+	/* Use a medkit when health falls below this fraction (0-1). */
 	UPROPERTY(EditAnywhere, Category = "Bot|Skill")
 	FSkillRange HealThreshold = FSkillRange(0.15f, 0.5f);
 
-	/** Distance "discount" given to Special enemies when choosing a target (cm). 0 = always shoot the nearest. */
+	/* Distance "discount" given to Special enemies when choosing a target (cm). 0 = always shoot the nearest. */
 	UPROPERTY(EditAnywhere, Category = "Bot|Skill")
 	FSkillRange SpecialPriority = FSkillRange(0.f, 1000.f);
 
-	/** How often the bot re-thinks (seconds). Must be smaller than the fastest reaction time. */
+	/* How often the bot re-thinks (seconds). Must be smaller than the fastest reaction time. */
 	UPROPERTY(EditAnywhere, Category = "Bot", meta = (ClampMin = "0.02", Units = "s"))
 	float ThinkInterval = 0.1f;
 
-	/** Time spent standing still to use a medkit. */
+	/* Time spent standing still to use a medkit. */
 	UPROPERTY(EditAnywhere, Category = "Bot", meta = (ClampMin = "0", Units = "s"))
 	float HealDuration = 1.f;
 
-	/** How far each wander move goes. */
+	/* How far each wander move goes. */
 	UPROPERTY(EditAnywhere, Category = "Bot", meta = (ClampMin = "100", Units = "cm"))
 	float WanderRadius = 1500.f;
 
-	/** How far each retreat move goes. */
+	/* How far each retreat move goes. */
 	UPROPERTY(EditAnywhere, Category = "Bot", meta = (ClampMin = "100", Units = "cm"))
-	float RetreatStepDistance = 400.f;
+	float RetreatStepDistance = 600.f;
 
-	/** While retreating, keep heading to the same point for at least this long before choosing a new one (smooth movement). */
+	/* While retreating, keep heading to the same point for at least this long before choosing a new one (smooth movement). */
 	UPROPERTY(EditAnywhere, Category = "Bot", meta = (ClampMin = "0.1", Units = "s"))
 	float RetreatReplanInterval = 0.5f;
 
-	/** Seed for the bot's random numbers. 0 = different every run. */
+	/* Enemies within this distance are considered when choosing where to retreat to (cm). */
+	UPROPERTY(EditAnywhere, Category = "Bot", meta = (ClampMin = "100", Units = "cm"))
+	float ThreatRadius = 1200.f;
+
+	/* Seed for the bot's random numbers. 0 = different every run. */
 	UPROPERTY(EditAnywhere, Category = "Bot")
 	int32 RandomSeed = 0;
 
@@ -116,22 +120,23 @@ protected:
 	EBotState State = EBotState::Explore;
 
 private:
-	/** Runs every ThinkInterval: picks the state (by priority) and acts on it. */
+	/* Runs every ThinkInterval: picks the state (by priority) and acts on it. */
 	void Think();
 
-	/** Chooses the enemy to shoot (lowest score = distance - special bonus) and reports the nearest visible enemy. */
+	/* Chooses the enemy to shoot (lowest score = distance - special bonus) and reports the nearest visible enemy. */
 	AEnemyCharacter* ChooseTarget(AEnemyCharacter*& OutNearest, float& OutNearestDistance) const;
 
-	/** True if no wall or cover block is between the bot and the target. */
+	/* True if no wall or cover block is between the bot and the target. */
 	bool HasLineOfSight(const AActor* Target) const;
 
-	/** Fires at the target with skill-based aim error, once the reaction time has passed. */
+	/* Fires at the target with skill-based aim error, once the reaction time has passed. */
 	void ShootAt(AEnemyCharacter* Target);
 
-	/** Turns smoothly to face the target while fighting; with no target, faces the direction of movement. */
+	/* Turns smoothly to face the target while fighting; with no target, faces the direction of movement. */
 	void FaceTarget(const AActor* Target);
 
-	void MoveAwayFrom(const FVector& ThreatLocation);
+	/* Retreat: try 8 directions and move to the reachable point with the most clearance from nearby enemies. */
+	void MoveToSafety();
 	void Wander();
 	void SetBotState(EBotState NewState);
 
