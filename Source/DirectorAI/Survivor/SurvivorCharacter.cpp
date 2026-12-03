@@ -265,8 +265,8 @@ void ASurvivorCharacter::ShowStatus() const
 	}
 
 	GEngine->AddOnScreenDebugMessage(SurvivorStatusMessageKey, 30.f, FColor::Cyan,
-		FString::Printf(TEXT("Survivor  HP %.0f/%.0f   Ammo %d/%d   Medkits %d   Kills %d   Deaths %d"),
-			Health, MaxHealth, Ammo, MaxAmmo, Medkits, Stats.Kills, Stats.Deaths));
+		FString::Printf(TEXT("Survivor  HP %.0f/%.0f   Ammo %d/%d   Medkits %d/%d   Kills %d   Deaths %d   Pickups %d"),
+			Health, MaxHealth, Ammo, MaxAmmo, Medkits, MaxMedkits, Stats.Kills, Stats.Deaths, Stats.PickupsCollected));
 }
 
 FVector ASurvivorCharacter::FindSafeRespawnLocation() const

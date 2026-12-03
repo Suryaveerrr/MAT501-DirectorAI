@@ -24,6 +24,7 @@ struct FSurvivorStats
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Stats") float DamageTaken = 0.f;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Stats") int32 Deaths = 0;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Stats") int32 MedkitsUsed = 0;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Stats") int32 PickupsCollected = 0;
 };
 
 UCLASS()
@@ -63,6 +64,10 @@ public:
 	bool IsDead() const { return bIsDead; }
 	const FSurvivorStats& GetStats() const { return Stats; }
 	float GetBotSkill() const { return BotSkill; }
+	int32 GetMaxMedkits() const { return MaxMedkits; }
+
+	/* Called by a pickup when this survivor collects it. */
+	void OnPickupCollected() { ++Stats.PickupsCollected; ShowStatus(); }
 
 	/* Announcements the Director listens to. */
 	FOnSurvivorDamaged OnDamaged;

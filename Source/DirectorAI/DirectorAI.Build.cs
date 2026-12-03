@@ -34,7 +34,8 @@ public class DirectorAI : ModuleRules
 			"DirectorAI/Variant_TwinStick/Gameplay",
 			"DirectorAI/Variant_TwinStick/UI",
 			"DirectorAI/Enemies",
-            "DirectorAI/Survivor"
+            "DirectorAI/Survivor",
+			"DirectorAI/Pickups"
         });
 
 		// Uncomment if you are using Slate UI

@@ -1,6 +1,7 @@
 #include "SurvivorAIController.h"
 #include "SurvivorCharacter.h"
 #include "EnemyCharacter.h"
+#include "Pickup.h"
 #include "EngineUtils.h"
 #include "NavigationSystem.h"
 #include "AI/NavigationSystemBase.h"
@@ -14,6 +15,7 @@ namespace
 {
 	constexpr int32 BotStateMessageKey = 1002;
 	constexpr int32 BotSkillMessageKey = 1003;
+	constexpr int32 BotSupplyMessageKey = 1004;
 }
 
 ASurvivorAIController::ASurvivorAIController()
@@ -75,6 +77,7 @@ void ASurvivorAIController::Think()
 	if (Me->IsDead())
 	{
 		CurrentTarget = nullptr;
+		CurrentPickup = nullptr;
 		StopMovement();
 		SetBotState(EBotState::Explore);
 		return;
@@ -108,7 +111,10 @@ void ASurvivorAIController::Think()
 		TargetAcquiredTime = Now;
 	}
 
-	// --- Decide state, in priority order: Heal > Retreat > Engage > Explore ---
+	// Supplies are only fetched when nothing needs shooting.
+	APickup* WantedPickup = Target ? nullptr : ChooseWantedPickup();
+
+	// --- Decide state, in priority order: Heal > Retreat > Engage > Collect > Explore ---
 	const bool bShouldHeal = Me->GetMedkits() > 0 && Me->GetHealthFraction() < HealThreshold.Evaluate(Skill);
 	const float Retreat = RetreatDistance.Evaluate(Skill);
 	const bool bEnemyTooClose = Nearest && Retreat > 0.f && NearestDistance < Retreat;
@@ -129,6 +135,10 @@ void ASurvivorAIController::Think()
 	{
 		SetBotState(EBotState::Engage);
 	}
+	else if (WantedPickup)
+	{
+		SetBotState(EBotState::Collect);
+	}
 	else
 	{
 		SetBotState(EBotState::Explore);
@@ -138,7 +148,7 @@ void ASurvivorAIController::Think()
 	const bool bFighting = (State == EBotState::Engage || State == EBotState::Retreat);
 	FaceTarget(bFighting ? Target : nullptr);
 
-	//Act 
+	// --- Act ---
 	switch (State)
 	{
 	case EBotState::Retreat:
@@ -154,6 +164,15 @@ void ASurvivorAIController::Think()
 	case EBotState::Engage:
 		StopMovement();
 		ShootAt(Target);
+		break;
+
+	case EBotState::Collect:
+		// Walk to the pickup; walking into it collects it automatically.
+		if (WantedPickup != CurrentPickup.Get() || GetMoveStatus() == EPathFollowingStatus::Idle)
+		{
+			CurrentPickup = WantedPickup;
+			MoveToActor(WantedPickup, 10.f);
+		}
 		break;
 
 	case EBotState::Explore:
@@ -213,6 +232,66 @@ AEnemyCharacter* ASurvivorAIController::ChooseTarget(AEnemyCharacter*& OutNeares
 		{
 			BestScore = Score;
 			Best = Enemy;
+		}
+
+		if (Enemy == CurrentTarget.Get())
+		{
+			Score -= TargetCommitment;
+		}
+	}
+	return Best;
+}
+
+APickup* ASurvivorAIController::ChooseWantedPickup() const
+{
+	const ASurvivorCharacter* Me = Cast<ASurvivorCharacter>(GetPawn());
+	if (!Me)
+	{
+		return nullptr;
+	}
+
+	// What do we want right now? (skill-dependent supply management)
+	const bool bWantsAmmo = Me->GetAmmoFraction() < AmmoPickupThreshold.Evaluate(Skill);
+	const bool bWantsMedkit = Me->GetMedkits() < FMath::RoundToInt(MedkitsToCarry.Evaluate(Skill));
+	if (!bWantsAmmo && !bWantsMedkit)
+	{
+		return nullptr;
+	}
+
+	const float Sight = SightRange.Evaluate(Skill);
+	APickup* Best = nullptr;
+	float BestScore = TNumericLimits<float>::Max();
+
+	for (TActorIterator<APickup> It(GetWorld()); It; ++It)
+	{
+		APickup* Pickup = *It;
+		if (!Pickup || Pickup->IsActorBeingDestroyed() || !Pickup->IsUsefulTo(Me))
+		{
+			continue;
+		}
+
+		const bool bWanted = (Pickup->GetPickupType() == EPickupType::Ammo && bWantsAmmo)
+			|| (Pickup->GetPickupType() == EPickupType::Health && bWantsMedkit);
+		if (!bWanted)
+		{
+			continue;
+		}
+
+		const bool bIsCurrent = (Pickup == CurrentPickup.Get());
+		const float Distance = FVector::Dist2D(Me->GetActorLocation(), Pickup->GetActorLocation());
+
+		// New pickups must be visible; the one we're already heading for is remembered even if cover hides it briefly.
+		if (Distance > Sight || (!bIsCurrent && !HasLineOfSight(Pickup)))
+		{
+			continue;
+		}
+
+		// Commitment: the current pickup counts as closer, so the bot doesn't flip-flop between equal options.
+		const float Score = bIsCurrent ? Distance - TargetCommitment : Distance;
+		if (Score < BestScore)
+		{
+			BestScore = Score;
+			Best = Pickup;
 		}
 	}
 	return Best;
@@ -302,7 +381,7 @@ void ASurvivorAIController::MoveToSafety()
 
 	const FVector MyLocation = Me->GetActorLocation();
 
-	// 1. Gather nearby threats and build a "threat direction": the sum of directions to each enemy,
+	// 1) Gather nearby threats and build a "threat direction": the sum of directions to each enemy,
 	//    weighted by 1/distance so that closer enemies matter more.
 	TArray<FVector> ThreatLocations;
 	FVector ThreatDirection = FVector::ZeroVector;
@@ -338,7 +417,7 @@ void ASurvivorAIController::MoveToSafety()
 		PreferredDirection = -Me->GetActorForwardVector();
 	}
 
-	// 2. Try 8 directions around us. Score each reachable point by its clearance (distance to the
+	// 2) Try 8 directions around us. Score each reachable point by its clearance (distance to the
 	//    closest enemy), plus a small bonus for pointing away from the threat. Pick the best.
 	FVector BestPoint = MyLocation;
 	float BestScore = -TNumericLimits<float>::Max();
@@ -452,6 +531,11 @@ void ASurvivorAIController::ShowSkillSummary() const
 			RetreatDistance.Evaluate(Skill),
 			HealThreshold.Evaluate(Skill) * 100.f,
 			SpecialPriority.Evaluate(Skill)));
+
+	GEngine->AddOnScreenDebugMessage(BotSupplyMessageKey, 600.f, FColor::White,
+		FString::Printf(TEXT("Supplies -> fetch ammo below %.0f%%, carry up to %d medkits"),
+			AmmoPickupThreshold.Evaluate(Skill) * 100.f,
+			FMath::RoundToInt(MedkitsToCarry.Evaluate(Skill))));
 }
 
 void ASurvivorAIController::ShowState() const
