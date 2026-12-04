@@ -1,4 +1,3 @@
-
 #include "DirectorManager.h"
 #include "SurvivorCharacter.h"
 #include "Components/SceneComponent.h"
@@ -10,11 +9,17 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 
+namespace
+{
+	constexpr int32 IntensityMessageKey = 2002;
+}
+
 ADirectorManager::ADirectorManager()
 {
-	PrimaryActorTick.bCanEverTick = false;   // everything runs on timers / when asked
+	PrimaryActorTick.bCanEverTick = false;   // everything runs on timers 
 
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	IntensityModel = CreateDefaultSubobject<UIntensityModelComponent>(TEXT("IntensityModel"));
 
 	EnemyClass = AEnemyCharacter::StaticClass();
 	PickupClass = APickup::StaticClass();
@@ -26,6 +31,9 @@ void ADirectorManager::BeginPlay()
 
 	FindSurvivorAndSpawnPoints();
 	SetRandomSeed(RandomSeed);
+	RestartPacing();
+
+	GetWorldTimerManager().SetTimer(ModelTimer, this, &ADirectorManager::UpdateModels, ModelUpdateInterval, true);
 
 	if (bTestCycle)
 	{
@@ -36,6 +44,7 @@ void ADirectorManager::BeginPlay()
 void ADirectorManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(TestTimer);
+	GetWorldTimerManager().ClearTimer(ModelTimer);
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -62,6 +71,12 @@ void ADirectorManager::FindSurvivorAndSpawnPoints()
 		break;
 	}
 
+	// The intensity model listens to this survivor's damage / kill / death announcements.
+	if (IntensityModel)
+	{
+		IntensityModel->BindToSurvivor(Survivor);
+	}
+
 	// Every actor tagged as a spawn point (the Target Points you placed).
 	SpawnPoints.Reset();
 	TArray<AActor*> Found;
@@ -78,6 +93,52 @@ void ADirectorManager::FindSurvivorAndSpawnPoints()
 				SpawnPoints.Num(), Survivor ? TEXT("a") : TEXT("NO")));
 	}
 }
+
+//Intensity and pacing
+
+float ADirectorManager::GetIntensity() const
+{
+	return IntensityModel ? IntensityModel->GetIntensity() : 0.f;
+}
+
+float ADirectorManager::GetTrialTime() const
+{
+	return GetWorld() ? GetWorld()->GetTimeSeconds() - PacingStartTime : 0.f;
+}
+
+void ADirectorManager::RestartPacing()
+{
+	PacingStartTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	if (IntensityModel)
+	{
+		IntensityModel->ResetIntensity();
+	}
+	TargetIntensity = PacingCurve.Evaluate(0.f, PacingPhase);
+}
+
+void ADirectorManager::UpdateModels()
+{
+	if (IntensityModel)
+	{
+		IntensityModel->UpdateIntensity(ModelUpdateInterval);
+	}
+
+	TargetIntensity = PacingCurve.Evaluate(GetTrialTime(), PacingPhase);
+
+	if (bShowActionsOnScreen && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(IntensityMessageKey, 1.f, FColor::Yellow,
+			FString::Printf(TEXT("Intensity %5.1f   Target %5.1f   Error %+6.1f   Phase %s   t=%.0fs   enemies near %d"),
+				GetIntensity(),
+				TargetIntensity,
+				GetIntensityError(),
+				*UEnum::GetDisplayValueAsText(PacingPhase).ToString(),
+				GetTrialTime(),
+				IntensityModel ? IntensityModel->GetEnemiesNearby() : 0));
+	}
+}
+
+//Actions
 
 bool ADirectorManager::ExecuteAction(EDirectorAction Action)
 {
@@ -134,7 +195,7 @@ int32 ADirectorManager::SpawnEnemies(int32 Count, EEnemyType Type)
 		return 0;
 	}
 
-	//cap: only spawn as many as are allowed.
+	//the cap: only spawn as many as are allowed.
 	const int32 Allowed = FMath::Min(Count, MaxEnemiesAlive - GetAliveEnemyCount());
 	if (Allowed <= 0)
 	{
@@ -161,7 +222,7 @@ int32 ADirectorManager::SpawnEnemies(int32 Count, EEnemyType Type)
 
 		const FTransform SpawnTransform(FRotator::ZeroRotator, Location);
 
-		//set the type BEFORE the enemy finishes spawning, so it appears with the right stats and look.
+		// Deferred spawn: set the type BEFORE the enemy finishes spawning, so it appears with the right stats and look.
 		AEnemyCharacter* Enemy = GetWorld()->SpawnActorDeferred<AEnemyCharacter>(
 			EnemyClass, SpawnTransform, this, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding);
 		if (!Enemy)
@@ -274,7 +335,7 @@ AActor* ADirectorManager::ChooseSpawnPoint(bool& bOutHidden)
 		}
 	}
 
-	// Prefer points the survivor can't see, otherwise use a visible one, as a last resort, the farthest point.
+	// Prefer points the survivor can't see; otherwise use a visible one; as a last resort, the farthest point.
 	if (HiddenPoints.Num() > 0)
 	{
 		bOutHidden = true;
@@ -331,7 +392,7 @@ bool ADirectorManager::FindNavPointNear(const FVector& Centre, float Radius, FVe
 
 int32 ADirectorManager::GetAliveEnemyCount() const
 {
-	// Counts every living enemy in the arena
+	// Counts every living enemy in the arena 
 	int32 Alive = 0;
 	for (TActorIterator<AEnemyCharacter> It(GetWorld()); It; ++It)
 	{

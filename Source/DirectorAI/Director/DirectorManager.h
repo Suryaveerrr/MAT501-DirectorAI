@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "EnemyCharacter.h"
 #include "Pickup.h"
+#include "IntensityModelComponent.h"
 #include "DirectorManager.generated.h"
 
 class ASurvivorCharacter;
@@ -48,7 +49,7 @@ public:
 	/* Carries out one Director action. Returns true if anything was spawned or dropped. */
 	bool ExecuteAction(EDirectorAction Action);
 
-	/* Enemies currently alive in the arena (an input to the Director's decisions). */
+	/* Enemies currently alive in the arena  */
 	int32 GetAliveEnemyCount() const;
 
 	/* Pickups spawned by the Director that are still waiting to be collected. */
@@ -58,17 +59,43 @@ public:
 	const FDirectorSpawnStats& GetSpawnStats() const { return SpawnStats; }
 	void ResetSpawnStats() { SpawnStats = FDirectorSpawnStats(); }
 
+	//Intensity and pacing
+	float GetIntensity() const;
+	float GetTargetIntensity() const { return TargetIntensity; }
+	/* e = T - I. Positive: player calmer than wanted. Negative: more stressed than wanted. */
+	float GetIntensityError() const { return TargetIntensity - GetIntensity(); }
+	EPacingPhase GetPacingPhase() const { return PacingPhase; }
+	/* Seconds since the pacing clock was (re)started. */
+	float GetTrialTime() const;
+	UIntensityModelComponent* GetIntensityModel() const { return IntensityModel; }
+
+	/* Restarts the pacing clock and resets intensity  */
+	void RestartPacing();
+
 	/* Seeds the Director's random choices (spawn point, scatter, drop position). 0 = random each run. */
 	void SetRandomSeed(int32 Seed);
 
-	/* Removes every enemy and pickup the Director spawned (used between experiment trials). */
+	/* Removes every enemy and pickup the Director spawned  */
 	void ClearSpawned();
 
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
-	//What to spawn 
+	//Components
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UIntensityModelComponent> IntensityModel;
+
+	//Pacing
+	/* The designer's target intensity over time. */
+	UPROPERTY(EditAnywhere, Category = "Director|Pacing")
+	FPacingCurve PacingCurve;
+
+	/* How often intensity and target are updated. */
+	UPROPERTY(EditAnywhere, Category = "Director|Pacing", meta = (ClampMin = "0.02", Units = "s"))
+	float ModelUpdateInterval = 0.1f;
+
+	//What to spawn
 	UPROPERTY(EditAnywhere, Category = "Director|Spawning")
 	TSubclassOf<AEnemyCharacter> EnemyClass;
 
@@ -81,7 +108,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Director|Spawning", meta = (ClampMin = "1"))
 	int32 HordeSize = 10;
 
-	//Fairness rules 
+	//Fairness rules
 	/* Never have more than this many enemies alive at once. */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules", meta = (ClampMin = "1"))
 	int32 MaxEnemiesAlive = 30;
@@ -98,19 +125,19 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Director|Rules", meta = (ClampMin = "0", Units = "cm"))
 	float GroupScatterRadius = 300.f;
 
-	/*Pickups are dropped roughly this far from the survivor (+/- 25%). */
+	/* Pickups are dropped roughly this far from the survivor (+/- 25%). */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules", meta = (ClampMin = "100", Units = "cm"))
 	float PickupDropDistance = 800.f;
 
-	/*Actor tag that marks spawn points in the level. */
+	/* Actor tag that marks spawn points in the level. */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules")
 	FName SpawnPointTag = TEXT("Spawn");
 
-	/*Seed for the Director's random choices. 0 = different every run. */
+	/* Seed for the Director's random choices. 0 = different every run. */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules")
 	int32 RandomSeed = 0;
 
-	//Test mode
+	//Test mode 
 	/* Cycle through every action on a timer to test spawning. */
 	UPROPERTY(EditAnywhere, Category = "Director|Test")
 	bool bTestCycle = true;
@@ -118,16 +145,25 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Director|Test", meta = (ClampMin = "0.5", Units = "s"))
 	float TestInterval = 6.f;
 
-	//Debug 
+	//Debug
 	UPROPERTY(EditAnywhere, Category = "Director|Debug")
 	bool bShowActionsOnScreen = true;
 
-	/** Live statistics (visible while playing). */
+	//Live state
 	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
 	FDirectorSpawnStats SpawnStats;
 
+	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
+	float TargetIntensity = 0.f;
+
+	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
+	EPacingPhase PacingPhase = EPacingPhase::BuildUp;
+
 private:
 	void FindSurvivorAndSpawnPoints();
+
+	/* Updates the intensity model and the target/phase. Runs every ModelUpdateInterval. */
+	void UpdateModels();
 
 	/* Spawns up to Count enemies of a type around one chosen spawn point. Returns how many were spawned. */
 	int32 SpawnEnemies(int32 Count, EEnemyType Type);
@@ -157,5 +193,7 @@ private:
 	TArray<TWeakObjectPtr<APickup>> SpawnedPickups;
 	FRandomStream Random;
 	FTimerHandle TestTimer;
+	FTimerHandle ModelTimer;
 	int32 TestStep = 0;
+	float PacingStartTime = 0.f;
 };
