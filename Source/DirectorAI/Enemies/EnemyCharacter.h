@@ -9,7 +9,7 @@ class UStaticMeshComponent;
 class UMaterialInterface;
 class AEnemyCharacter;
 
-/** The two kinds of enemy the Director can spawn. */
+/* The two kinds of enemy the Director can spawn. */
 UENUM(BlueprintType)
 enum class EEnemyType : uint8
 {
@@ -17,7 +17,7 @@ enum class EEnemyType : uint8
 	Special UMETA(DisplayName = "Special")   // slow, tough and dangerous, spawned rarely (like L4D's Tank)
 };
 
-/** Tunable stats for one enemy type. Editable in the editor so they can be varied in experiments. */
+/* Tunable stats for one enemy type. Editable in the editor so they can be varied in experiments. */
 USTRUCT(BlueprintType)
 struct FEnemyStats
 {
@@ -32,24 +32,24 @@ struct FEnemyStats
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy", meta = (ClampMin = "0"))
 	float AttackDamage = 5.f;
 
-	/** Distance (centre to centre) at which the enemy can hit its target. */
+	/* Distance (centre to centre) at which the enemy can hit its target. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy", meta = (ClampMin = "0", Units = "cm"))
 	float AttackRange = 150.f;
 
-	/** Minimum time between two attacks. */
+	/* Minimum time between two attacks. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy", meta = (ClampMin = "0.1", Units = "s"))
 	float AttackCooldown = 1.f;
 
-	/** Size multiplier for the whole enemy (body and collision). */
+	/* Size multiplier for the whole enemy (body and collision). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy", meta = (ClampMin = "0.5", ClampMax = "3"))
 	float BodyScale = 1.f;
 
-	/** Body colour, so enemy types are easy to tell apart in the demo. */
+	/* Body colour, so enemy types are easy to tell apart in the demo. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Enemy")
 	FLinearColor Colour = FLinearColor::Red;
 };
 
-/** Announced when an enemy dies. The Director will listen to this (kills near the player raise intensity). */
+/* Announced when an enemy dies. The Director will listen to this (kills near the player raise intensity). */
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnEnemyDied, AEnemyCharacter* /*DeadEnemy*/);
 
 UCLASS()
@@ -60,13 +60,13 @@ class DIRECTORAI_API AEnemyCharacter : public ACharacter
 public:
 	AEnemyCharacter();
 
-	/** Runs in the editor whenever the enemy is placed or edited, and when it is spawned. Applies type visuals and stats. */
+	/* Runs in the editor whenever the enemy is placed or edited, and when it is spawned. Applies type visuals and stats. */
 	virtual void OnConstruction(const FTransform& Transform) override;
 
-	/** Unreal's standard damage entry point. Reduces health and kills the enemy at zero. */
+	/* Unreal's standard damage entry point. Reduces health and kills the enemy at zero. */
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
-	/** Changes the enemy type and re-applies its stats. Used by the spawner. */
+	/* Changes the enemy type and re-applies its stats. Used by the spawner. */
 	void SetEnemyType(EEnemyType NewType);
 
 	EEnemyType GetEnemyType() const { return EnemyType; }
@@ -74,7 +74,7 @@ public:
 	float GetHealth() const { return Health; }
 	bool IsDead() const { return bIsDead; }
 
-	/** Broadcast when this enemy dies. */
+	/* Broadcast when this enemy dies. */
 	FOnEnemyDied OnEnemyDied;
 
 protected:
@@ -89,16 +89,16 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Enemy|Stats")
 	FEnemyStats SpecialStats;
 
-	/** Simple cylinder used as the visible body (grey-box style). */
+	/* Simple cylinder used as the visible body (grey-box style). */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Body;
 
-	/** Current health. Visible on placed instances for debugging. */
+	/* Current health. Visible on placed instances for debugging. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Enemy")
 	float Health = 0.f;
 
 private:
-	/** Applies speed, size and colour for the current type. */
+	/* Applies speed, size and colour for the current type. */
 	void ApplyTypeSettings();
 
 	void Die();
@@ -108,3 +108,4 @@ private:
 
 	bool bIsDead = false;
 };
+ 

@@ -5,23 +5,12 @@
 #include "EnemyCharacter.h"
 #include "Pickup.h"
 #include "IntensityModelComponent.h"
+#include "DirectorPolicyComponent.h"
 #include "DirectorManager.generated.h"
 
 class ASurvivorCharacter;
 
-/* Everything the Director can do. These are the leaves of the decision tree. */
-UENUM(BlueprintType)
-enum class EDirectorAction : uint8
-{
-	None            UMETA(DisplayName = "Do nothing"),
-	SpawnSmallGroup UMETA(DisplayName = "Spawn small group"),
-	SpawnHorde      UMETA(DisplayName = "Spawn horde"),
-	SpawnSpecial    UMETA(DisplayName = "Spawn special"),
-	DropHealth      UMETA(DisplayName = "Drop health"),
-	DropAmmo        UMETA(DisplayName = "Drop ammo")
-};
-
-/* Counts of what the Director has done during a trial */
+/* Counts of what the Director has done during a trial (used in the results). */
 USTRUCT(BlueprintType)
 struct FDirectorSpawnStats
 {
@@ -34,7 +23,7 @@ struct FDirectorSpawnStats
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Stats") int32 HealthDrops = 0;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Stats") int32 AmmoDrops = 0;
 
-	/* Spawns that had to use a spawn point the survivor could see  */
+	/* Spawns that had to use a spawn point the survivor could see (no hidden point was available). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Stats") int32 SpawnsInSight = 0;
 };
 
@@ -49,7 +38,7 @@ public:
 	/* Carries out one Director action. Returns true if anything was spawned or dropped. */
 	bool ExecuteAction(EDirectorAction Action);
 
-	/* Enemies currently alive in the arena  */
+	/* Enemies currently alive in the arena. */
 	int32 GetAliveEnemyCount() const;
 
 	/* Pickups spawned by the Director that are still waiting to be collected. */
@@ -69,22 +58,53 @@ public:
 	float GetTrialTime() const;
 	UIntensityModelComponent* GetIntensityModel() const { return IntensityModel; }
 
-	/* Restarts the pacing clock and resets intensity  */
+	//Director (decision making) 
+	void SetActiveDirector(EDirectorType NewType);
+	EDirectorType GetActiveDirector() const { return ActiveDirector; }
+	UDirectorPolicyComponent* GetActivePolicy() const;
+	UDecisionTreeDirectorComponent* GetDecisionTreeDirector() const { return DecisionTreeDirector; }
+	EDirectorAction GetLastAction() const { return LastAction; }
+	const FString& GetLastExplanation() const { return LastExplanation; }
+	int32 GetDecisionCount() const { return DecisionCount; }
+	float GetAverageDecisionMicroseconds() const { return AverageDecisionMicroseconds; }
+
+	/* Snapshot of the current situation (the decision tree's inputs). */
+	FDirectorContext BuildContext();
+
+	/* Restarts the pacing clock and resets intensity, decision stats and policies (start of a trial). */
 	void RestartPacing();
 
-	/* Seeds the Director's random choices (spawn point, scatter, drop position). 0 = random each run. */
+	/* Seeds the Director's random choices. 0 = random each run. */
 	void SetRandomSeed(int32 Seed);
 
-	/* Removes every enemy and pickup the Director spawned  */
+	/* Removes every enemy and pickup the Director spawned (used between experiment trials). */
 	void ClearSpawned();
 
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
-	//Components
+	//Components 
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UIntensityModelComponent> IntensityModel;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UDecisionTreeDirectorComponent> DecisionTreeDirector;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UFixedScheduleDirectorComponent> FixedScheduleDirector;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<URandomDirectorComponent> RandomDirector;
+
+	//Director 
+	/* Which Director is in charge. */
+	UPROPERTY(EditAnywhere, Category = "Director")
+	EDirectorType ActiveDirector = EDirectorType::DecisionTree;
+
+	/* How often the Director makes a decision. */
+	UPROPERTY(EditAnywhere, Category = "Director", meta = (ClampMin = "0.1", Units = "s"))
+	float DecisionInterval = 1.f;
 
 	//Pacing
 	/* The designer's target intensity over time. */
@@ -109,27 +129,21 @@ protected:
 	int32 HordeSize = 10;
 
 	//Fairness rules
-	/* Never have more than this many enemies alive at once. */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules", meta = (ClampMin = "1"))
 	int32 MaxEnemiesAlive = 30;
 
-	/* Never have more than this many uncollected Director pickups at once. */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules", meta = (ClampMin = "0"))
 	int32 MaxPickupsAlive = 4;
 
-	/* Enemies never spawn closer than this to the survivor. */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules", meta = (ClampMin = "0", Units = "cm"))
 	float MinSpawnDistance = 1200.f;
 
-	/* Members of a group are scattered within this radius of the chosen spawn point. */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules", meta = (ClampMin = "0", Units = "cm"))
 	float GroupScatterRadius = 300.f;
 
-	/* Pickups are dropped roughly this far from the survivor (+/- 25%). */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules", meta = (ClampMin = "100", Units = "cm"))
 	float PickupDropDistance = 800.f;
 
-	/* Actor tag that marks spawn points in the level. */
 	UPROPERTY(EditAnywhere, Category = "Director|Rules")
 	FName SpawnPointTag = TEXT("Spawn");
 
@@ -137,19 +151,11 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Director|Rules")
 	int32 RandomSeed = 0;
 
-	//Test mode 
-	/* Cycle through every action on a timer to test spawning. */
-	UPROPERTY(EditAnywhere, Category = "Director|Test")
-	bool bTestCycle = true;
-
-	UPROPERTY(EditAnywhere, Category = "Director|Test", meta = (ClampMin = "0.5", Units = "s"))
-	float TestInterval = 6.f;
-
-	//Debug
+	//Debug 
 	UPROPERTY(EditAnywhere, Category = "Director|Debug")
 	bool bShowActionsOnScreen = true;
 
-	//Live state
+	//Live state 
 	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
 	FDirectorSpawnStats SpawnStats;
 
@@ -159,29 +165,36 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
 	EPacingPhase PacingPhase = EPacingPhase::BuildUp;
 
+	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
+	EDirectorAction LastAction = EDirectorAction::None;
+
+	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
+	FString LastExplanation;
+
+	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
+	int32 DecisionCount = 0;
+
+	/* Average CPU time per decision (for the computational-cost experiment). */
+	UPROPERTY(VisibleInstanceOnly, Category = "Director|State")
+	float AverageDecisionMicroseconds = 0.f;
+
 private:
 	void FindSurvivorAndSpawnPoints();
 
 	/* Updates the intensity model and the target/phase. Runs every ModelUpdateInterval. */
 	void UpdateModels();
 
-	/* Spawns up to Count enemies of a type around one chosen spawn point. Returns how many were spawned. */
+	/* Asks the active policy for an action and carries it out. Runs every DecisionInterval. */
+	void MakeDecision();
+
 	int32 SpawnEnemies(int32 Count, EEnemyType Type);
-
-	/* Drops one pickup on the navmesh near the survivor. */
 	bool DropPickup(EPickupType Type);
-
-	/* Picks a spawn point: hidden from the survivor if possible, never closer than MinSpawnDistance. */
 	AActor* ChooseSpawnPoint(bool& bOutHidden);
-
-	/* True if nothing static (walls/cover) blocks the line from the survivor to this point. */
 	bool IsVisibleToSurvivor(const FVector& Point) const;
-
-	/* Random point on the navmesh within Radius of Centre. */
 	bool FindNavPointNear(const FVector& Centre, float Radius, FVector& OutPoint);
 
-	void RunTestCycle();
 	void ShowAction(const FString& Message) const;
+	void ShowDecision() const;
 
 	UPROPERTY()
 	TObjectPtr<ASurvivorCharacter> Survivor;
@@ -191,9 +204,16 @@ private:
 
 	TArray<TWeakObjectPtr<AEnemyCharacter>> SpawnedEnemies;
 	TArray<TWeakObjectPtr<APickup>> SpawnedPickups;
+
+	/* Random stream for spawn placement. */
 	FRandomStream Random;
-	FTimerHandle TestTimer;
+	/* Separate stream for policies (the Random baseline), so its rolls don't change spawn positions. */
+	FRandomStream PolicyRandom;
+
 	FTimerHandle ModelTimer;
-	int32 TestStep = 0;
+	FTimerHandle DecisionTimer;
 	float PacingStartTime = 0.f;
+	float LastSpawnTrialTime = -1000.f;
+	float LastSpecialTrialTime = -1000.f;
+	double TotalDecisionSeconds = 0.0;
 };

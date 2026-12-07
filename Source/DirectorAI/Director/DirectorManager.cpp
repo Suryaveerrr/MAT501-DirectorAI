@@ -5,6 +5,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "NavigationSystem.h"
 #include "AI/NavigationSystemBase.h"
+#include "HAL/PlatformTime.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -12,14 +13,18 @@
 namespace
 {
 	constexpr int32 IntensityMessageKey = 2002;
+	constexpr int32 DecisionMessageKey = 2003;
 }
 
 ADirectorManager::ADirectorManager()
 {
-	PrimaryActorTick.bCanEverTick = false;   // everything runs on timers 
+	PrimaryActorTick.bCanEverTick = false;   // everything runs on timers
 
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	IntensityModel = CreateDefaultSubobject<UIntensityModelComponent>(TEXT("IntensityModel"));
+	DecisionTreeDirector = CreateDefaultSubobject<UDecisionTreeDirectorComponent>(TEXT("DecisionTreeDirector"));
+	FixedScheduleDirector = CreateDefaultSubobject<UFixedScheduleDirectorComponent>(TEXT("FixedScheduleDirector"));
+	RandomDirector = CreateDefaultSubobject<URandomDirectorComponent>(TEXT("RandomDirector"));
 
 	EnemyClass = AEnemyCharacter::StaticClass();
 	PickupClass = APickup::StaticClass();
@@ -34,17 +39,13 @@ void ADirectorManager::BeginPlay()
 	RestartPacing();
 
 	GetWorldTimerManager().SetTimer(ModelTimer, this, &ADirectorManager::UpdateModels, ModelUpdateInterval, true);
-
-	if (bTestCycle)
-	{
-		GetWorldTimerManager().SetTimer(TestTimer, this, &ADirectorManager::RunTestCycle, TestInterval, true, 2.f);
-	}
+	GetWorldTimerManager().SetTimer(DecisionTimer, this, &ADirectorManager::MakeDecision, DecisionInterval, true, DecisionInterval);
 }
 
 void ADirectorManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	GetWorldTimerManager().ClearTimer(TestTimer);
 	GetWorldTimerManager().ClearTimer(ModelTimer);
+	GetWorldTimerManager().ClearTimer(DecisionTimer);
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -54,16 +55,17 @@ void ADirectorManager::SetRandomSeed(int32 Seed)
 	if (Seed == 0)
 	{
 		Random.GenerateNewSeed();
+		PolicyRandom.GenerateNewSeed();
 	}
 	else
 	{
 		Random.Initialize(Seed);
+		PolicyRandom.Initialize(Seed + 7919);   // different, but still repeatable
 	}
 }
 
 void ADirectorManager::FindSurvivorAndSpawnPoints()
 {
-	// The survivor the Director is pacing the game for.
 	Survivor = nullptr;
 	for (TActorIterator<ASurvivorCharacter> It(GetWorld()); It; ++It)
 	{
@@ -71,13 +73,11 @@ void ADirectorManager::FindSurvivorAndSpawnPoints()
 		break;
 	}
 
-	// The intensity model listens to this survivor's damage / kill / death announcements.
 	if (IntensityModel)
 	{
 		IntensityModel->BindToSurvivor(Survivor);
 	}
 
-	// Every actor tagged as a spawn point (the Target Points you placed).
 	SpawnPoints.Reset();
 	TArray<AActor*> Found;
 	UGameplayStatics::GetAllActorsWithTag(GetWorld(), SpawnPointTag, Found);
@@ -114,6 +114,19 @@ void ADirectorManager::RestartPacing()
 		IntensityModel->ResetIntensity();
 	}
 	TargetIntensity = PacingCurve.Evaluate(0.f, PacingPhase);
+
+	// Decision bookkeeping
+	LastSpawnTrialTime = -1000.f;
+	LastSpecialTrialTime = -1000.f;
+	LastAction = EDirectorAction::None;
+	LastExplanation.Reset();
+	DecisionCount = 0;
+	TotalDecisionSeconds = 0.0;
+	AverageDecisionMicroseconds = 0.f;
+
+	if (DecisionTreeDirector) { DecisionTreeDirector->ResetPolicy(); }
+	if (FixedScheduleDirector) { FixedScheduleDirector->ResetPolicy(); }
+	if (RandomDirector) { RandomDirector->ResetPolicy(); }
 }
 
 void ADirectorManager::UpdateModels()
@@ -138,7 +151,84 @@ void ADirectorManager::UpdateModels()
 	}
 }
 
-//Actions
+//Decisions 
+
+UDirectorPolicyComponent* ADirectorManager::GetActivePolicy() const
+{
+	switch (ActiveDirector)
+	{
+	case EDirectorType::DecisionTree:  return DecisionTreeDirector;
+	case EDirectorType::FixedSchedule: return FixedScheduleDirector;
+	case EDirectorType::Random:        return RandomDirector;
+	default:                           return nullptr;
+	}
+}
+
+void ADirectorManager::SetActiveDirector(EDirectorType NewType)
+{
+	ActiveDirector = NewType;
+	if (UDirectorPolicyComponent* Policy = GetActivePolicy())
+	{
+		Policy->ResetPolicy();
+	}
+}
+
+FDirectorContext ADirectorManager::BuildContext()
+{
+	FDirectorContext Context;
+	Context.TrialTime = GetTrialTime();
+	Context.Intensity = GetIntensity();
+	Context.TargetIntensity = TargetIntensity;
+	Context.IntensityError = TargetIntensity - Context.Intensity;
+	Context.Phase = PacingPhase;
+
+	if (Survivor)
+	{
+		Context.SurvivorHealth = Survivor->IsDead() ? 0.f : Survivor->GetHealthFraction();
+		Context.SurvivorAmmo = Survivor->GetAmmoFraction();
+		Context.SurvivorMedkits = Survivor->GetMedkits();
+	}
+
+	Context.EnemiesAlive = GetAliveEnemyCount();
+	Context.PickupsAlive = GetAlivePickupCount();
+	Context.TimeSinceLastSpawn = Context.TrialTime - LastSpawnTrialTime;
+	Context.TimeSinceLastSpecial = Context.TrialTime - LastSpecialTrialTime;
+	return Context;
+}
+
+void ADirectorManager::MakeDecision()
+{
+	UDirectorPolicyComponent* Policy = GetActivePolicy();
+	if (!Policy)
+	{
+		LastAction = EDirectorAction::None;
+		LastExplanation = TEXT("Director is off");
+		ShowDecision();
+		return;
+	}
+
+	const FDirectorContext Context = BuildContext();
+
+	// Time only the decision itself (not the spawning) for the computational-cost experiment.
+	FString Explanation;
+	const double StartTime = FPlatformTime::Seconds();
+	const EDirectorAction Action = Policy->Decide(Context, PolicyRandom, Explanation);
+	TotalDecisionSeconds += FPlatformTime::Seconds() - StartTime;
+
+	++DecisionCount;
+	AverageDecisionMicroseconds = static_cast<float>(TotalDecisionSeconds / DecisionCount * 1000000.0);
+
+	LastAction = Action;
+	LastExplanation = Explanation;
+
+	if (Action != EDirectorAction::None)
+	{
+		ExecuteAction(Action);
+	}
+	ShowDecision();
+}
+
+// Actions 
 
 bool ADirectorManager::ExecuteAction(EDirectorAction Action)
 {
@@ -164,7 +254,7 @@ bool ADirectorManager::ExecuteAction(EDirectorAction Action)
 
 	case EDirectorAction::SpawnSpecial:
 		Count = SpawnEnemies(1, EEnemyType::Special);
-		if (Count > 0) { ++SpawnStats.Specials; bDidSomething = true; }
+		if (Count > 0) { ++SpawnStats.Specials; bDidSomething = true; LastSpecialTrialTime = GetTrialTime(); }
 		break;
 
 	case EDirectorAction::DropHealth:
@@ -179,7 +269,13 @@ bool ADirectorManager::ExecuteAction(EDirectorAction Action)
 
 	case EDirectorAction::None:
 	default:
-		break;
+		return false;
+	}
+
+	// Any enemy spawn restarts the "time since last spawn" clock used by the decision tree.
+	if (Count > 0 && (Action == EDirectorAction::SpawnSmallGroup || Action == EDirectorAction::SpawnHorde || Action == EDirectorAction::SpawnSpecial))
+	{
+		LastSpawnTrialTime = GetTrialTime();
 	}
 
 	ShowAction(FString::Printf(TEXT("Director: %s -> %d  (enemies alive %d/%d)"),
@@ -195,7 +291,6 @@ int32 ADirectorManager::SpawnEnemies(int32 Count, EEnemyType Type)
 		return 0;
 	}
 
-	//the cap: only spawn as many as are allowed.
 	const int32 Allowed = FMath::Min(Count, MaxEnemiesAlive - GetAliveEnemyCount());
 	if (Allowed <= 0)
 	{
@@ -212,17 +307,15 @@ int32 ADirectorManager::SpawnEnemies(int32 Count, EEnemyType Type)
 	int32 Spawned = 0;
 	for (int32 Index = 0; Index < Allowed; ++Index)
 	{
-		// Scatter the group around the spawn point (on the navmesh).
 		FVector Location;
 		if (!FindNavPointNear(Point->GetActorLocation(), GroupScatterRadius, Location))
 		{
 			Location = Point->GetActorLocation();
 		}
-		Location.Z += 130.f;   // start just above the floor (taller than the biggest enemy's half height)
+		Location.Z += 130.f;
 
 		const FTransform SpawnTransform(FRotator::ZeroRotator, Location);
 
-		// Deferred spawn: set the type BEFORE the enemy finishes spawning, so it appears with the right stats and look.
 		AEnemyCharacter* Enemy = GetWorld()->SpawnActorDeferred<AEnemyCharacter>(
 			EnemyClass, SpawnTransform, this, nullptr, ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding);
 		if (!Enemy)
@@ -233,7 +326,7 @@ int32 ADirectorManager::SpawnEnemies(int32 Count, EEnemyType Type)
 		Enemy->SetEnemyType(Type);
 		Enemy->FinishSpawning(SpawnTransform);
 
-		if (IsValid(Enemy))   // FinishSpawning removes it if there was no room
+		if (IsValid(Enemy))
 		{
 			SpawnedEnemies.Add(Enemy);
 			++Spawned;
@@ -261,7 +354,6 @@ bool ADirectorManager::DropPickup(EPickupType Type)
 		return false;
 	}
 
-	// Try a few random spots roughly PickupDropDistance away from the survivor.
 	for (int32 Attempt = 0; Attempt < 12; ++Attempt)
 	{
 		const float Angle = Random.FRandRange(0.f, 360.f);
@@ -322,7 +414,7 @@ AActor* ADirectorManager::ChooseSpawnPoint(bool& bOutHidden)
 
 		if (Distance < MinSpawnDistance)
 		{
-			continue;   // too close: never spawn here
+			continue;
 		}
 
 		if (IsVisibleToSurvivor(Point->GetActorLocation()))
@@ -335,7 +427,6 @@ AActor* ADirectorManager::ChooseSpawnPoint(bool& bOutHidden)
 		}
 	}
 
-	// Prefer points the survivor can't see; otherwise use a visible one; as a last resort, the farthest point.
 	if (HiddenPoints.Num() > 0)
 	{
 		bOutHidden = true;
@@ -356,13 +447,13 @@ bool ADirectorManager::IsVisibleToSurvivor(const FVector& Point) const
 	}
 
 	FCollisionObjectQueryParams Blockers;
-	Blockers.AddObjectTypesToQuery(ECC_WorldStatic);   // only walls and cover block sight
+	Blockers.AddObjectTypesToQuery(ECC_WorldStatic);
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(DirectorSpawnSight), false, Survivor);
 
 	FHitResult Hit;
 	const FVector Eye = Survivor->GetActorLocation();
-	const FVector Target = Point + FVector(0.f, 0.f, 100.f);   // roughly an enemy's body height
+	const FVector Target = Point + FVector(0.f, 0.f, 100.f);
 	return !GetWorld()->LineTraceSingleByObjectType(Hit, Eye, Target, Blockers, Params);
 }
 
@@ -392,7 +483,6 @@ bool ADirectorManager::FindNavPointNear(const FVector& Centre, float Radius, FVe
 
 int32 ADirectorManager::GetAliveEnemyCount() const
 {
-	// Counts every living enemy in the arena 
 	int32 Alive = 0;
 	for (TActorIterator<AEnemyCharacter> It(GetWorld()); It; ++It)
 	{
@@ -430,20 +520,7 @@ void ADirectorManager::ClearSpawned()
 	SpawnedPickups.Reset();
 }
 
-void ADirectorManager::RunTestCycle()
-{
-	static const EDirectorAction TestSequence[] =
-	{
-		EDirectorAction::SpawnSmallGroup,
-		EDirectorAction::DropAmmo,
-		EDirectorAction::SpawnHorde,
-		EDirectorAction::DropHealth,
-		EDirectorAction::SpawnSpecial
-	};
-
-	ExecuteAction(TestSequence[TestStep % UE_ARRAY_COUNT(TestSequence)]);
-	++TestStep;
-}
+//On-screen debug 
 
 void ADirectorManager::ShowAction(const FString& Message) const
 {
@@ -451,4 +528,18 @@ void ADirectorManager::ShowAction(const FString& Message) const
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Orange, Message);
 	}
+}
+
+void ADirectorManager::ShowDecision() const
+{
+	if (!bShowActionsOnScreen || !GEngine)
+	{
+		return;
+	}
+
+	const UDirectorPolicyComponent* Policy = GetActivePolicy();
+	GEngine->AddOnScreenDebugMessage(DecisionMessageKey, 2.f, FColor::Magenta,
+		FString::Printf(TEXT("Director [%s]: %s"),
+			Policy ? *Policy->GetPolicyName() : TEXT("Off"),
+			*LastExplanation));
 }

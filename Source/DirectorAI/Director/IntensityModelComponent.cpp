@@ -14,25 +14,25 @@ float FPacingCurve::Evaluate(float Time, EPacingPhase& OutPhase) const
 	if (T < BuildUpDuration)
 	{
 		OutPhase = EPacingPhase::BuildUp;
-		return FMath::Lerp(LowIntensity, PeakIntensity, T / BuildUpDuration);   //linear ramp up
+		return FMath::Lerp(LowIntensity, PeakIntensity, T / BuildUpDuration); //linear ramp up
 	}
 	T -= BuildUpDuration;
 
 	if (T < PeakDuration)
 	{
 		OutPhase = EPacingPhase::Peak;
-		return PeakIntensity;                                                  //hold high
+		return PeakIntensity; //hold high
 	}
 	T -= PeakDuration;
 
 	if (T < FadeDuration)
 	{
 		OutPhase = EPacingPhase::Fade;
-		return FMath::Lerp(PeakIntensity, LowIntensity, T / FadeDuration);     //linear ramp down
+		return FMath::Lerp(PeakIntensity, LowIntensity, T / FadeDuration); //linear ramp down
 	}
 
 	OutPhase = EPacingPhase::Relax;
-	return LowIntensity;                                                       //hold low
+	return LowIntensity; //hold low
 }
 
 //Intensity model 
