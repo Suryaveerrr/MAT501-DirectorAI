@@ -5,6 +5,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "NavigationSystem.h"
 #include "AI/NavigationSystemBase.h"
+#include "NavigationPath.h"
 #include "HAL/PlatformTime.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -363,6 +364,12 @@ bool ADirectorManager::DropPickup(EPickupType Type)
 
 		FNavLocation PointOnNavmesh;
 		if (!NavSystem->ProjectPointToNavigation(Candidate, PointOnNavmesh, FVector(100.f, 100.f, 300.f)))
+		{
+			continue;
+		}
+
+		const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), Survivor->GetActorLocation(), PointOnNavmesh.Location);
+		if (!Path || !Path->IsValid() || Path->IsPartial())
 		{
 			continue;
 		}

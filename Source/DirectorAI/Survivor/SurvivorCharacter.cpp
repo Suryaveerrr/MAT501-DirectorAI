@@ -4,6 +4,7 @@
 #include "EngineUtils.h"
 #include "NavigationSystem.h"
 #include "AI/NavigationSystemBase.h"
+#include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -295,6 +296,7 @@ FVector ASurvivorCharacter::FindSafeRespawnLocation() const
 	// Candidates: the start point (Index 0) plus 8 points on a ring around it.
 	FVector Best = Start;
 	float BestClearance = -1.f;
+	bool bFoundNavPoint = false;
 
 	for (int32 Index = 0; Index <= 8; ++Index)
 	{
@@ -310,6 +312,16 @@ FVector ASurvivorCharacter::FindSafeRespawnLocation() const
 			continue;
 		}
 
+		// Must be reachable on foot from the start point (rules out unreachable spots such as the top of a cover block).
+		if (Index > 0)
+		{
+			const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), Start, PointOnNavmesh.Location);
+			if (!Path || !Path->IsValid() || Path->IsPartial())
+			{
+				continue;
+			}
+		}
+
 		float Clearance = TNumericLimits<float>::Max();
 		for (const FVector& Enemy : EnemyLocations)
 		{
@@ -320,9 +332,14 @@ FVector ASurvivorCharacter::FindSafeRespawnLocation() const
 		{
 			BestClearance = Clearance;
 			Best = PointOnNavmesh.Location;
+			bFoundNavPoint = true;
 		}
 	}
 
-	Best.Z = Start.Z;   // keep the capsule at standing height (the navmesh point is on the floor)
+	// The navmesh point is on the floor: lift the capsule so the survivor stands on it.
+	if (bFoundNavPoint)
+	{
+		Best.Z += GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 5.f;
+	}
 	return Best;
 }

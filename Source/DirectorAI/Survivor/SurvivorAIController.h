@@ -140,7 +140,7 @@ private:
 	AEnemyCharacter* ChooseTarget(AEnemyCharacter*& OutNearest, float& OutNearestDistance) const;
 
 	/* Nearest visible pickup the bot currently wants (based on its skill), or nullptr. */
-	APickup* ChooseWantedPickup() const;
+	APickup* ChooseWantedPickup(bool bUrgentAmmoOnly = false) const;
 
 	/* True if no wall or cover block is between the bot and the target. */
 	bool HasLineOfSight(const AActor* Target) const;
@@ -152,7 +152,7 @@ private:
 	void FaceTarget(const AActor* Target);
 
 	/* Retreat: try 8 directions and move to the reachable point with the most clearance from nearby enemies. */
-	void MoveToSafety();
+	void MoveToSafety(const FVector* Goal = nullptr);
 
 	void Wander();
 	void SetBotState(EBotState NewState);

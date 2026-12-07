@@ -85,7 +85,7 @@ void ASurvivorAIController::Think()
 
 	const float Now = GetWorld()->GetTimeSeconds();
 
-	// --- Busy healing: finish it before doing anything else ---
+	//Busy healing: finish it before doing anything else ---
 	if (State == EBotState::Heal)
 	{
 		if (Now - HealStartTime >= HealDuration)
@@ -99,7 +99,7 @@ void ASurvivorAIController::Think()
 		}
 	}
 
-	// --- Perception: what can we see? ---
+	//Perception: what can we see? 
 	AEnemyCharacter* Nearest = nullptr;
 	float NearestDistance = TNumericLimits<float>::Max();
 	AEnemyCharacter* Target = ChooseTarget(Nearest, NearestDistance);
@@ -111,10 +111,14 @@ void ASurvivorAIController::Think()
 		TargetAcquiredTime = Now;
 	}
 
-	// Supplies are only fetched when nothing needs shooting.
-	APickup* WantedPickup = Target ? nullptr : ChooseWantedPickup();
+	// Out of ammo is an emergency: head for the nearest ammo pickup even with enemies around
+	// (otherwise the bot can never clear the enemies, and can never reach the ammo).
+	APickup* UrgentAmmo = (Me->GetAmmo() <= 0) ? ChooseWantedPickup(true) : nullptr;
 
-	// --- Decide state, in priority order: Heal > Retreat > Engage > Collect > Explore ---
+	// Otherwise, supplies are only fetched when nothing needs shooting.
+	APickup* WantedPickup = UrgentAmmo ? UrgentAmmo : (Target ? nullptr : ChooseWantedPickup());
+
+	//Decide state, in priority order: Heal > Retreat > Engage > Collect > Explore
 	const bool bShouldHeal = Me->GetMedkits() > 0 && Me->GetHealthFraction() < HealThreshold.Evaluate(Skill);
 	const float Retreat = RetreatDistance.Evaluate(Skill);
 	const bool bEnemyTooClose = Nearest && Retreat > 0.f && NearestDistance < Retreat;
@@ -126,6 +130,10 @@ void ASurvivorAIController::Think()
 		HealStartTime = Now;
 		SetBotState(EBotState::Heal);
 		return;
+	}
+	else if (UrgentAmmo)
+	{
+		SetBotState(EBotState::Collect);
 	}
 	else if (Nearest && (bEnemyTooClose || bOutOfAmmo))
 	{
@@ -148,7 +156,7 @@ void ASurvivorAIController::Think()
 	const bool bFighting = (State == EBotState::Engage || State == EBotState::Retreat);
 	FaceTarget(bFighting ? Target : nullptr);
 
-	// --- Act ---
+	//Act
 	switch (State)
 	{
 	case EBotState::Retreat:
@@ -167,13 +175,29 @@ void ASurvivorAIController::Think()
 		break;
 
 	case EBotState::Collect:
-		// Walk to the pickup; walking into it collects it automatically.
-		if (WantedPickup != CurrentPickup.Get() || GetMoveStatus() == EPathFollowingStatus::Idle)
+	{
+		// Out of ammo with enemies close: skirt round them on the way to the ammo instead of walking through them.
+		const bool bDetour = UrgentAmmo && Nearest && NearestDistance < UrgentAvoidRadius
+			&& FVector::Dist2D(Me->GetActorLocation(), WantedPickup->GetActorLocation()) > 300.f;
+
+		if (bDetour)
 		{
+			if (GetMoveStatus() == EPathFollowingStatus::Idle || Now - LastRetreatOrderTime >= RetreatReplanInterval)
+			{
+				const FVector Goal = WantedPickup->GetActorLocation();
+				MoveToSafety(&Goal);
+				LastRetreatOrderTime = Now;
+			}
+			CurrentPickup = WantedPickup;
+		}
+		else if (WantedPickup != CurrentPickup.Get() || GetMoveStatus() == EPathFollowingStatus::Idle)
+		{
+			// Walk to the pickup; walking into it collects it automatically.
 			CurrentPickup = WantedPickup;
 			MoveToActor(WantedPickup, 10.f);
 		}
 		break;
+	}
 
 	case EBotState::Explore:
 		Wander();
@@ -242,7 +266,7 @@ AEnemyCharacter* ASurvivorAIController::ChooseTarget(AEnemyCharacter*& OutNeares
 	return Best;
 }
 
-APickup* ASurvivorAIController::ChooseWantedPickup() const
+APickup* ASurvivorAIController::ChooseWantedPickup(bool bUrgentAmmoOnly) const
 {
 	const ASurvivorCharacter* Me = Cast<ASurvivorCharacter>(GetPawn());
 	if (!Me)
@@ -250,9 +274,9 @@ APickup* ASurvivorAIController::ChooseWantedPickup() const
 		return nullptr;
 	}
 
-	// What do we want right now? (skill-dependent supply management)
-	const bool bWantsAmmo = Me->GetAmmoFraction() < AmmoPickupThreshold.Evaluate(Skill);
-	const bool bWantsMedkit = Me->GetMedkits() < FMath::RoundToInt(MedkitsToCarry.Evaluate(Skill));
+	// What do we want right now? (skill-dependent supply management, or an out-of-ammo emergency)
+	const bool bWantsAmmo = bUrgentAmmoOnly || Me->GetAmmoFraction() < AmmoPickupThreshold.Evaluate(Skill);
+	const bool bWantsMedkit = !bUrgentAmmoOnly && Me->GetMedkits() < FMath::RoundToInt(MedkitsToCarry.Evaluate(Skill));
 	if (!bWantsAmmo && !bWantsMedkit)
 	{
 		return nullptr;
@@ -280,8 +304,9 @@ APickup* ASurvivorAIController::ChooseWantedPickup() const
 		const bool bIsCurrent = (Pickup == CurrentPickup.Get());
 		const float Distance = FVector::Dist2D(Me->GetActorLocation(), Pickup->GetActorLocation());
 
-		// New pickups must be visible; the one we're already heading for is remembered even if cover hides it briefly.
-		if (Distance > Sight || (!bIsCurrent && !HasLineOfSight(Pickup)))
+		// Normally a pickup must be visible (the current one is remembered behind cover).
+		// In an out-of-ammo emergency the bot searches the whole arena.
+		if (!bUrgentAmmoOnly && (Distance > Sight || (!bIsCurrent && !HasLineOfSight(Pickup))))
 		{
 			continue;
 		}
@@ -370,7 +395,7 @@ void ASurvivorAIController::FaceTarget(const AActor* Target)
 	}
 }
 
-void ASurvivorAIController::MoveToSafety()
+void ASurvivorAIController::MoveToSafety(const FVector* Goal)
 {
 	const APawn* Me = GetPawn();
 	UNavigationSystemV1* NavSystem = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
@@ -407,18 +432,36 @@ void ASurvivorAIController::MoveToSafety()
 
 	if (ThreatLocations.Num() == 0)
 	{
+		if (Goal)
+		{
+			MoveToLocation(*Goal, 20.f);   // nothing in the way: go straight to the goal
+		}
 		return;
 	}
 
-	// Preferred escape direction: straight away from the combined threat.
-	FVector PreferredDirection = -ThreatDirection.GetSafeNormal2D();
-	if (PreferredDirection.IsNearlyZero())
+	FVector AwayDirection = -ThreatDirection.GetSafeNormal2D();
+	if (AwayDirection.IsNearlyZero())
 	{
-		PreferredDirection = -Me->GetActorForwardVector();
+		AwayDirection = -Me->GetActorForwardVector();
+	}
+
+	// Preferred direction: straight away from the threat - or, when heading for a goal,
+	// towards the goal but bent away from the threat.
+	FVector PreferredDirection = AwayDirection;
+	float AlignmentWeight = 200.f;
+	if (Goal)
+	{
+		const FVector ToGoal = (*Goal - MyLocation).GetSafeNormal2D();
+		PreferredDirection = (ToGoal * 2.f + AwayDirection).GetSafeNormal2D();
+		if (PreferredDirection.IsNearlyZero())
+		{
+			PreferredDirection = ToGoal;
+		}
+		AlignmentWeight = 600.f;   // making progress towards the goal matters more than maximum clearance
 	}
 
 	// 2) Try 8 directions around us. Score each reachable point by its clearance (distance to the
-	//    closest enemy), plus a small bonus for pointing away from the threat. Pick the best.
+	//    closest enemy) plus a bonus for pointing in the preferred direction. Pick the best.
 	FVector BestPoint = MyLocation;
 	float BestScore = -TNumericLimits<float>::Max();
 	bool bFoundPoint = false;
@@ -440,8 +483,8 @@ void ASurvivorAIController::MoveToSafety()
 			Clearance = FMath::Min(Clearance, FVector::Dist2D(PointOnNavmesh.Location, Threat));
 		}
 
-		const float Alignment = FVector::DotProduct(Direction, PreferredDirection);   // 1 = straight away, -1 = towards
-		const float Score = Clearance + Alignment * 200.f;
+		const float Alignment = FVector::DotProduct(Direction, PreferredDirection);   // 1 = preferred, -1 = opposite
+		const float Score = Clearance + Alignment * AlignmentWeight;
 
 		if (Score > BestScore)
 		{
