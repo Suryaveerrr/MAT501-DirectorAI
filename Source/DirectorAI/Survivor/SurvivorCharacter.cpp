@@ -343,3 +343,24 @@ FVector ASurvivorCharacter::FindSafeRespawnLocation() const
 	}
 	return Best;
 }
+
+void ASurvivorCharacter::ResetForTrial()
+{
+	GetWorldTimerManager().ClearTimer(RespawnTimer);
+
+	SetActorLocationAndRotation(SpawnTransform.GetLocation(), SpawnTransform.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+
+	Health = MaxHealth;
+	Ammo = FMath::Min(StartingAmmo, MaxAmmo);
+	Medkits = FMath::Min(StartingMedkits, MaxMedkits);
+	bIsDead = false;
+	LastFireTime = -1000.f;
+
+	SetActorHiddenInGame(false);
+	SetActorEnableCollision(true);
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+
+	ResetStats();
+	ShowStatus();
+}

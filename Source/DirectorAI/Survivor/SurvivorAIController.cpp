@@ -591,3 +591,17 @@ void ASurvivorAIController::ShowState() const
 	GEngine->AddOnScreenDebugMessage(BotStateMessageKey, 600.f, FColor::Green,
 		FString::Printf(TEXT("Bot state: %s"), *UEnum::GetDisplayValueAsText(State).ToString()));
 }
+
+void ASurvivorAIController::ResetForTrial(float NewSkill, int32 Seed)
+{
+	StopMovement();
+	CurrentTarget = nullptr;
+	CurrentPickup = nullptr;
+	TargetAcquiredTime = 0.f;
+	HealStartTime = 0.f;
+	LastRetreatOrderTime = -1000.f;
+	State = EBotState::Explore;
+
+	SetRandomSeed(Seed);
+	SetSkill(NewSkill);
+}

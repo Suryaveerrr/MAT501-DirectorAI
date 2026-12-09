@@ -2,6 +2,7 @@
 #include "../Director/DirectorManager.h"
 #include "SurvivorCharacter.h"
 #include "SurvivorAIController.h"
+#include "ExperimentRunner.h"
 #include "EngineUtils.h"
 #include "InputCoreTypes.h"
 #include "GameFramework/PlayerController.h"
@@ -200,6 +201,16 @@ float ADirectorHUD::DrawInfoPanel(ADirectorManager* Manager, float Left, float T
 	// Director
 	const UDirectorPolicyComponent* Policy = Manager->GetActivePolicy();
 	Lines.Add({ FString::Printf(TEXT("AI DIRECTOR   [%s]"), Policy ? *Policy->GetPolicyName() : TEXT("Off")), White });
+	// Experiment progress (if an experiment is running)
+	for (TActorIterator<AExperimentRunner> It(GetWorld()); It; ++It)
+	{
+		const FString Status = It->GetStatusText();
+		if (!Status.IsEmpty())
+		{
+			Lines.Add({ Status, FLinearColor(0.3f, 1.f, 0.6f) });
+		}
+		break;
+	}
 
 	FLinearColor PhaseText = PhaseColour(Manager->GetPacingPhase());
 	PhaseText.A = 1.f;

@@ -52,6 +52,10 @@ public:
 	/* Seeds the bot's random numbers (aim error, wandering) so a trial can be repeated. 0 = random each run. */
 	void SetRandomSeed(int32 Seed);
 
+
+	/* Clears targets, movement and state, then applies a new skill and seed (start of an experiment trial). */
+	void ResetForTrial(float NewSkill, int32 Seed);
+
 	EBotState GetBotState() const { return State; }
 
 protected:

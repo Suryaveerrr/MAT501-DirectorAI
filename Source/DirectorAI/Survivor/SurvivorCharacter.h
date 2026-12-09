@@ -64,6 +64,10 @@ public:
 	bool IsDead() const { return bIsDead; }
 	const FSurvivorStats& GetStats() const { return Stats; }
 	float GetBotSkill() const { return BotSkill; }
+	void SetBotSkill(float NewSkill) { BotSkill = FMath::Clamp(NewSkill, 0.f, 1.f); }
+
+	/** Puts the survivor back at the start, fully healed and re-armed, with statistics cleared (start of an experiment trial). */
+	void ResetForTrial();
 	int32 GetMaxMedkits() const { return MaxMedkits; }
 
 	/* Called by a pickup when this survivor collects it. */
