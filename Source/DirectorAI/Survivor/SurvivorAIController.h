@@ -121,6 +121,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Bot", meta = (ClampMin = "0", Units = "cm"))
 	float TargetCommitment = 300.f;
 
+	UPROPERTY(EditAnywhere, Category = "Bot", meta = (ClampMin = "0", Units = "cm"))
+	float UrgentAvoidRadius = 500.f;
+
 	/* Seed for the bot's random numbers. 0 = different every run. */
 	UPROPERTY(EditAnywhere, Category = "Bot")
 	int32 RandomSeed = 0;
