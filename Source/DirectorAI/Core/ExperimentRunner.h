@@ -98,6 +98,8 @@ private:
 	int32 CurrentTrial = -1;
 	bool bRunning = false;
 	bool bFinished = false;
+	float ProximityWeightOverride = -1.f;
+	float DecayRateOverride = -1.f;
 
 	FString OutputDir;
 	FString TimeSeriesBuffer;

@@ -3,6 +3,7 @@
 #include "SurvivorCharacter.h"
 #include "SurvivorAIController.h"
 #include "ExperimentRunner.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "EngineUtils.h"
 #include "InputCoreTypes.h"
 #include "GameFramework/PlayerController.h"
@@ -66,6 +67,10 @@ void ADirectorHUD::HandleToggleKeys()
 	if (PlayerOwner->WasInputKeyJustPressed(EKeys::G))
 	{
 		bShowGraph = !bShowGraph;
+	}
+	if (PlayerOwner->WasInputKeyJustPressed(EKeys::Escape))
+	{
+		UKismetSystemLibrary::QuitGame(this, PlayerOwner, EQuitPreference::Quit, false);   // Esc closes the packaged game
 	}
 }
 

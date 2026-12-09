@@ -87,6 +87,8 @@ void AExperimentRunner::ApplyCommandLine()
 	FParse::Value(CommandLine, TEXT("Duration="), TrialDuration);
 	FParse::Value(CommandLine, TEXT("Speed="), TimeDilation);
 	FParse::Value(CommandLine, TEXT("Seed="), BaseSeed);
+	FParse::Value(CommandLine, TEXT("ProximityWeight="), ProximityWeightOverride);
+	FParse::Value(CommandLine, TEXT("DecayRate="), DecayRateOverride);
 
 	FString Label;
 	if (FParse::Value(CommandLine, TEXT("Label="), Label))
@@ -186,6 +188,15 @@ void AExperimentRunner::StartExperiment()
 		WriteToFile(TEXT("timeseries.csv"),
 			TEXT("Label,Director,Skill,Trial,Seed,Time,Intensity,Target,Error,Phase,LastAction,EnemiesAlive,EnemiesNear,Health,Ammo,Medkits,BotState,Kills,Deaths\n"),
 			false);
+	}
+
+	// Apply parameter overrides (Experiment C) and record the values actually used.
+	if (UIntensityModelComponent* Model = Manager->GetIntensityModel())
+	{
+		if (ProximityWeightOverride >= 0.f) { Model->SetProximityWeight(ProximityWeightOverride); }
+		if (DecayRateOverride >= 0.f) { Model->SetDecayRate(DecayRateOverride); }
+		WriteToFile(TEXT("config.txt"), FString::Printf(TEXT("ProximityWeight=%.3f\nDecayRate=%.3f\n"),
+			Model->GetProximityWeight(), Model->GetDecayRate()), true);
 	}
 
 	UGameplayStatics::SetGlobalTimeDilation(this, TimeDilation);

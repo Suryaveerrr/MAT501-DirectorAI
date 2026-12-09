@@ -81,6 +81,10 @@ public:
 	float GetIntensity() const { return Intensity; }
 	int32 GetEnemiesNearby() const { return EnemiesNearby; }
 	const FIntensityBreakdown& GetBreakdown() const { return Breakdown; }
+	void SetProximityWeight(float Value) { ProximityWeight = FMath::Max(0.f, Value); }
+	void SetDecayRate(float Value) { DecayRate = FMath::Max(0.f, Value); }
+	float GetProximityWeight() const { return ProximityWeight; }
+	float GetDecayRate() const { return DecayRate; }
 
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
