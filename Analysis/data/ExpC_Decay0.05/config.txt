@@ -1,0 +1,14 @@
+Label=ExpC_Decay0.05
+Directors=DecisionTree 
+Skills=0.00 0.50 1.00 
+TrialsPerCondition=10
+TotalTrials=30
+TrialDuration=240
+LogInterval=1.00
+TimeDilation=8.0
+BaseSeed=1000
+InBandTolerance=10.0
+Started=2026.12.10-00.54.38
+ProximityWeight=0.800
+DecayRate=0.050
+Finished=2026.12.10-01.09.38

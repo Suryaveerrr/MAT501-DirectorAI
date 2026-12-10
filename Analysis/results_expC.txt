@@ -1,0 +1,61 @@
+EXPERIMENT C - sensitivity of the Decision Tree Director to intensity-model parameters
+Baseline = main run DT trials with seeds 1000-1009 (beta=0.8, lambda=0.1). Each variant: same 30 seeds (10 per skill 0/0.5/1), 240 s, 8x.
+NOTE: changing beta or lambda changes how intensity is measured, so these compare whole closed-loop systems, not one fixed yardstick.
+
+Pooled means (n=30, +/- 95% CI):
+  Prox0.4    MAE 29.1+/-2.1  in-band 17.2%  Peak 77.0  Relax 49.1  spawned 101.2  deaths 2.03
+  Baseline   MAE 27.1+/-1.8  in-band 16.8%  Peak 77.1  Relax 40.4  spawned 99.0  deaths 1.87
+  Prox1.2    MAE 29.6+/-1.8  in-band 15.3%  Peak 71.0  Relax 48.8  spawned 92.1  deaths 2.07
+  Decay0.05  MAE 27.9+/-1.7  in-band 18.9%  Peak 74.2  Relax 51.7  spawned 83.1  deaths 1.40
+  Decay0.2   MAE 30.5+/-1.9  in-band 12.5%  Peak 71.9  Relax 41.0  spawned 107.5  deaths 2.10
+
+Paired Wilcoxon vs baseline (30 seed-matched pairs, Holm across the 4 variants per metric):
+  MAE                  Prox0.4    diff +2.01  p 0.0523  p_holm 0.1045  r_rb +0.41
+  MAE                  Prox1.2    diff +2.57  p 0.0345  p_holm 0.1036  r_rb +0.44
+  MAE                  Decay0.05  diff +0.80  p 0.2894  p_holm 0.2894  r_rb +0.23
+  MAE                  Decay0.2   diff +3.41  p 0.0155  p_holm 0.0618  r_rb +0.50
+  PercentInBand        Prox0.4    diff +0.32  p 0.6583  p_holm 0.6583  r_rb +0.09
+  PercentInBand        Prox1.2    diff -1.48  p 0.1357  p_holm 0.4071  r_rb -0.32
+  PercentInBand        Decay0.05  diff +2.11  p 0.1528  p_holm 0.4071  r_rb +0.30
+  PercentInBand        Decay0.2   diff -4.33  p 0.0013  p_holm 0.0051  r_rb -0.67
+  MeanIntensityPeak    Prox0.4    diff -0.18  p 0.9354  p_holm 0.9354  r_rb +0.02
+  MeanIntensityPeak    Prox1.2    diff -6.15  p 0.1191  p_holm 0.4763  r_rb -0.33
+  MeanIntensityPeak    Decay0.05  diff -2.93  p 0.3599  p_holm 0.8403  r_rb -0.20
+  MeanIntensityPeak    Decay0.2   diff -5.23  p 0.2801  p_holm 0.8403  r_rb -0.23
+  MeanIntensityRelax   Prox0.4    diff +8.69  p 0.0106  p_holm 0.0424  r_rb +0.53
+  MeanIntensityRelax   Prox1.2    diff +8.33  p 0.0667  p_holm 0.1333  r_rb +0.38
+  MeanIntensityRelax   Decay0.05  diff +11.25  p 0.0164  p_holm 0.0493  r_rb +0.50
+  MeanIntensityRelax   Decay0.2   diff +0.56  p 1.0000  p_holm 1.0000  r_rb -0.00
+  EnemiesSpawned       Prox0.4    diff +2.23  p 0.5087  p_holm 0.5087  r_rb +0.14
+  EnemiesSpawned       Prox1.2    diff -6.90  p 0.1981  p_holm 0.3962  r_rb -0.27
+  EnemiesSpawned       Decay0.05  diff -15.87  p 0.0001  p_holm 0.0003  r_rb -0.82
+  EnemiesSpawned       Decay0.2   diff +8.47  p 0.0164  p_holm 0.0491  r_rb +0.51
+
+Intensity vs target by phase (mean over all samples):
+  Prox0.4    BuildUp  I 38.6  T 50.5  alive 8.3  near 1.9
+  Prox0.4    Fade     I 78.6  T 48.8  alive 9.4  near 3.5
+  Prox0.4    Peak     I 76.9  T 80.0  alive 12.1  near 3.4
+  Prox0.4    Relax    I 49.1  T 20.0  alive 1.8  near 0.7
+  Baseline   BuildUp  I 39.5  T 50.4  alive 7.2  near 1.5
+  Baseline   Fade     I 79.3  T 49.3  alive 7.2  near 2.5
+  Baseline   Peak     I 77.1  T 80.0  alive 9.6  near 2.4
+  Baseline   Relax    I 40.4  T 20.0  alive 1.4  near 0.5
+  Prox1.2    BuildUp  I 42.8  T 50.5  alive 6.2  near 1.5
+  Prox1.2    Fade     I 81.9  T 48.9  alive 8.1  near 3.6
+  Prox1.2    Peak     I 71.0  T 80.0  alive 9.5  near 2.2
+  Prox1.2    Relax    I 48.8  T 20.0  alive 2.0  near 0.9
+  Decay0.05  BuildUp  I 41.3  T 50.4  alive 5.8  near 1.3
+  Decay0.05  Fade     I 84.1  T 49.1  alive 6.0  near 2.7
+  Decay0.05  Peak     I 74.1  T 80.0  alive 8.2  near 2.0
+  Decay0.05  Relax    I 51.7  T 20.0  alive 0.9  near 0.3
+  Decay0.2   BuildUp  I 39.4  T 50.4  alive 7.9  near 1.9
+  Decay0.2   Fade     I 76.4  T 49.1  alive 9.8  near 3.6
+  Decay0.2   Peak     I 71.9  T 80.0  alive 12.3  near 3.3
+  Decay0.2   Relax    I 41.0  T 20.0  alive 2.4  near 0.8
+
+Lag of cycle-averaged intensity behind target (shift maximising Pearson r):
+  Prox0.4    lag 16 s, r=0.918 (r at 0 s = 0.470)
+  Baseline   lag 12 s, r=0.923 (r at 0 s = 0.626)
+  Prox1.2    lag 15 s, r=0.892 (r at 0 s = 0.490)
+  Decay0.05  lag 16 s, r=0.923 (r at 0 s = 0.452)
+  Decay0.2   lag 15 s, r=0.904 (r at 0 s = 0.551)

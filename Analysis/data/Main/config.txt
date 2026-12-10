@@ -1,0 +1,14 @@
+Label=Main
+Directors=DecisionTree Fixed Random 
+Skills=0.00 0.50 1.00 
+TrialsPerCondition=30
+TotalTrials=270
+TrialDuration=240
+LogInterval=1.00
+TimeDilation=8.0
+BaseSeed=1000
+InBandTolerance=10.0
+Started=2026.12.09-17.39.38
+ProximityWeight=0.800
+DecayRate=0.100
+Finished=2026.12.09-19.54.39
